@@ -1,0 +1,904 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>羽毛球计分 · 轮转</title>
+<style>
+  :root{
+    --green:#10b981; --green-d:#059669; --blue:#2563eb; --ink:#0f172a;
+    --sub:#64748b; --line:#e2e8f0; --bg:#f1f5f9; --card:#ffffff;
+    --red:#ef4444; --amber:#f59e0b;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  body{margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    background:linear-gradient(160deg,#0f766e 0%,#1e40af 100%) fixed; color:var(--ink); min-height:100vh;}
+  .wrap{max-width:960px; margin:0 auto; padding:16px 14px 60px;}
+  header{text-align:center; color:#fff; padding:10px 0 18px;}
+  header h1{margin:0; font-size:26px; letter-spacing:1px;}
+  header p{margin:6px 0 0; opacity:.85; font-size:13px;}
+
+  .card{background:var(--card); border-radius:16px; padding:16px; margin-bottom:14px;
+    box-shadow:0 6px 20px rgba(2,6,23,.18);}
+  .card h2{margin:0 0 12px; font-size:16px; display:flex; align-items:center; gap:8px;}
+  .card h2 .dot{width:8px; height:8px; border-radius:50%; background:var(--green);}
+
+  /* 球员 chips */
+  .chips{display:flex; flex-wrap:wrap; gap:8px;}
+  .chip{display:inline-flex; align-items:center; gap:6px; background:#ecfdf5; color:#065f46;
+    border:1px solid #a7f3d0; border-radius:999px; padding:6px 12px; font-size:14px;}
+  .chip button{border:0; background:transparent; color:#047857; font-size:15px; line-height:1;
+    cursor:pointer; padding:0; font-weight:700;}
+  .chip button:hover{color:var(--red);}
+  .addrow{display:flex; gap:8px; margin-top:12px;}
+  .addrow input{flex:1; min-width:0; border:1px solid var(--line); border-radius:10px; padding:10px 12px;
+    font-size:15px; outline:none;}
+  .addrow input:focus{border-color:var(--green);}
+  button.btn{border:0; border-radius:10px; padding:10px 16px; font-size:14px; font-weight:600;
+    cursor:pointer; transition:transform .05s, filter .15s;}
+  button.btn:active{transform:scale(.96);}
+  .btn-primary{background:var(--green); color:#fff;}
+  .btn-primary:hover{filter:brightness(1.05);}
+  .btn-blue{background:var(--blue); color:#fff;}
+  .btn-ghost{background:#f1f5f9; color:var(--ink);}
+  .btn-ghost:hover{background:#e2e8f0;}
+  .btn-danger{background:#fee2e2; color:#b91c1c;}
+  .btn[disabled]{opacity:.45; cursor:not-allowed;}
+
+  /* 设置行 */
+  .cfg{display:flex; flex-wrap:wrap; gap:14px; align-items:center; margin-top:12px;}
+  .cfg label{font-size:13px; color:var(--sub); display:flex; align-items:center; gap:6px;}
+  .cfg select,.cfg input[type=number]{border:1px solid var(--line); border-radius:8px; padding:6px 8px;
+    font-size:14px; background:#fff;}
+  .seg{display:inline-flex; border:1px solid var(--line); border-radius:9px; overflow:hidden;}
+  .seg button{border:0; background:#fff; padding:7px 14px; font-size:13px; cursor:pointer;}
+  .seg button.on{background:var(--green); color:#fff;}
+
+  .queue{margin-top:12px; font-size:13px; color:var(--sub);}
+  .queue b{color:var(--ink);}
+  #targetCustom{width:60px;}
+  #targetCustom.on{border-color:var(--green); color:var(--green-d); font-weight:700;}
+
+  /* 本轮赛程清单 */
+  .match-row{display:flex; align-items:center; gap:10px; padding:10px 12px; border:1px solid var(--line);
+    border-radius:12px; margin-bottom:8px; font-size:14px; flex-wrap:wrap;}
+  .court-badge{flex:none; background:#ecfdf5; color:#047857; font-weight:700; font-size:12px;
+    border-radius:8px; padding:4px 9px;}
+  .match-row .side{font-weight:600; line-height:1.35;}
+  .match-row .side.a{color:#1d4ed8;}
+  .match-row .side.b{color:#c2410c;}
+  .match-row .vs2{color:var(--sub); font-size:12px; font-weight:700;}
+  .match-row .mstatus{margin-left:auto; flex:none; font-size:12px; font-weight:700;}
+  .mstatus.wait{color:#475569;} .mstatus.live{color:#15803d;}
+  .mstatus.over{color:#b45309;}
+  .waiting-row{margin-top:10px; padding:10px 12px; background:#f8fafc; border-radius:12px;
+    font-size:13px; color:var(--sub); line-height:1.6;}
+  .waiting-row b{color:var(--ink);}
+
+  /* 预设赛程 */
+  #roundsInput{width:64px;}
+  .round-badge{flex:none; background:#eef2ff; color:#4338ca; font-weight:700; font-size:12px;
+    border-radius:8px; padding:4px 9px; min-width:54px; text-align:center;}
+  .match-row.playing{border-color:#86efac; background:#f0fdf4;}
+  .match-row.done{opacity:.72; background:#fafaf9;}
+  .row-btn{border:0; border-radius:8px; padding:6px 14px; font-size:12px; font-weight:700;
+    cursor:pointer; background:var(--green); color:#fff;}
+  .row-btn:active{transform:scale(.95);}
+  .clear-sched{margin-left:auto !important; font-size:12px !important; padding:5px 10px !important;}
+  .finish-banner{text-align:center; padding:22px 16px; border-radius:14px; margin-bottom:0;
+    background:linear-gradient(135deg,#ecfdf5,#eff6ff); font-weight:700; color:#065f46; font-size:16px;}
+  .finish-banner small{display:block; font-weight:400; color:#475569; margin-top:6px; font-size:13px;}
+  .fair-row{margin-top:10px; padding:10px 12px; background:#f8fafc; border-radius:12px;
+    font-size:13px; color:var(--sub); line-height:1.7;}
+  .fair-row b{color:var(--ink);}
+
+  /* 场地 */
+  .courts{display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:14px;}
+  .court{background:var(--card); border-radius:16px; padding:14px; box-shadow:0 6px 20px rgba(2,6,23,.18);
+    display:flex; flex-direction:column;}
+  .court .title{font-weight:700; font-size:14px; display:flex; justify-content:space-between; align-items:center;
+    margin-bottom:10px;}
+  .tag{font-size:11px; padding:3px 9px; border-radius:999px; font-weight:600;}
+  .tag.idle{background:#f1f5f9; color:#475569;}
+  .tag.playing{background:#dcfce7; color:#15803d;}
+  .tag.done{background:#fef3c7; color:#b45309;}
+
+  .teams{display:grid; grid-template-columns:1fr auto 1fr; gap:8px; align-items:stretch;}
+  .team{border-radius:12px; padding:10px; text-align:center; min-height:96px; display:flex;
+    flex-direction:column; justify-content:center;}
+  .team.a{background:#eff6ff; border:1px solid #bfdbfe;}
+  .team.b{background:#fff7ed; border:1px solid #fed7aa;}
+  .team .names{font-size:13px; font-weight:600; line-height:1.4; min-height:36px; word-break:break-all;}
+  .team .vs-score{font-size:40px; font-weight:800; line-height:1; margin-top:4px;}
+  .vs{align-self:center; color:var(--sub); font-size:12px; font-weight:700;}
+  .empty-slot{color:#94a3b8; font-size:12px;}
+
+  .score-ctrls{display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px;}
+  .score-ctrls .grp{display:flex; gap:6px;}
+  .score-ctrls .grp:nth-child(2){justify-content:flex-end;}
+  .score-btn{flex:1; border:0; border-radius:10px; font-size:20px; font-weight:800; height:46px; cursor:pointer;}
+  .score-btn.plus-a{background:#2563eb; color:#fff;}
+  .score-btn.minus-a{background:#dbeafe; color:#1d4ed8;}
+  .score-btn.plus-b{background:#ea580c; color:#fff;}
+  .score-btn.minus-b{background:#ffedd5; color:#c2410c;}
+
+  .court-actions{display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;}
+  .court-actions .btn{flex:1; padding:9px 8px; font-size:13px; white-space:nowrap;}
+  .result{margin-top:8px; text-align:center; font-size:13px; font-weight:700; color:#b45309;}
+
+  /* 统计 */
+  table{width:100%; border-collapse:collapse; font-size:14px;}
+  th,td{padding:9px 6px; text-align:center; border-bottom:1px solid var(--line);}
+  th{color:var(--sub); font-weight:600; font-size:12px;}
+  td:first-child,th:first-child{text-align:left;}
+  .rank{display:inline-block; width:22px; height:22px; line-height:22px; border-radius:50%;
+    background:#f1f5f9; font-size:12px; font-weight:700; margin-right:6px;}
+  .rank.r1{background:#fef3c7; color:#a16207;}
+  .rank.r2{background:#e2e8f0; color:#475569;}
+  .rank.r3{background:#fed7aa; color:#9a3412;}
+  .wr{font-size:12px; color:var(--sub);}
+  .empty-tip{text-align:center; color:#94a3b8; font-size:13px; padding:14px 0;}
+
+  .footer-actions{display:flex; gap:10px; justify-content:center; margin-top:6px;}
+  .hint{font-size:12px; color:var(--sub); margin-top:8px; line-height:1.6;}
+  .toast{position:fixed; left:50%; bottom:28px; transform:translateX(-50%) translateY(20px);
+    background:#0f172a; color:#fff; padding:10px 20px; border-radius:999px; font-size:14px;
+    opacity:0; pointer-events:none; transition:all .25s; z-index:99;}
+  .toast.show{opacity:1; transform:translateX(-50%) translateY(0);}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>🏸 羽毛球计分 · 轮转</h1>
+    <p>队列公平轮转 · 分制自由定义（领先 2 分封顶）</p>
+  </header>
+
+  <!-- 球员管理 -->
+  <section class="card">
+    <h2><span class="dot"></span>球员管理</h2>
+    <div id="playerChips" class="chips"></div>
+    <div class="addrow">
+      <input id="nameInput" type="text" placeholder="输入球员姓名，回车添加" maxlength="10">
+      <button class="btn btn-primary" id="addBtn">添加</button>
+    </div>
+    <div class="cfg">
+      <label>场地数量
+        <select id="courtCount">
+          <option value="1">1</option><option value="2" selected>2</option>
+          <option value="3">3</option><option value="4">4</option><option value="5">5</option>
+        </select>
+      </label>
+      <label>赛制
+        <span class="seg" id="modeSeg">
+          <button data-mode="doubles" class="on">双打</button>
+          <button data-mode="singles">单打</button>
+        </span>
+      </label>
+      <label>分制
+        <span class="seg" id="targetSeg">
+          <button data-target="11">11 分</button>
+          <button data-target="15">15 分</button>
+          <button data-target="21" class="on">21 分</button>
+        </span>
+        <input id="targetCustom" type="number" min="5" max="99" title="自定义每局分数"> 分/局
+      </label>
+      <label>总局数 <input id="roundsInput" type="number" min="1" max="50" value="8" title="一共要打几局"></label>
+      <button class="btn btn-blue" id="rotateBtn">🔄 安排下一轮</button>
+      <button class="btn btn-primary" id="genScheduleBtn">📋 按局数生成赛程</button>
+    </div>
+    <div class="queue" id="queueInfo"></div>
+  </section>
+
+  <!-- 赛程 -->
+  <section class="card">
+    <h2><span class="dot" style="background:#f59e0b"></span><span id="scheduleTitle">本轮赛程（谁和谁打）</span>
+      <button class="btn btn-ghost clear-sched" id="clearScheduleBtn" style="display:none">清除赛程</button>
+    </h2>
+    <div id="scheduleBox"></div>
+  </section>
+
+  <!-- 场地 -->
+  <section>
+    <div class="courts" id="courts"></div>
+  </section>
+
+  <!-- 统计 -->
+  <section class="card">
+    <h2><span class="dot" style="background:var(--blue)"></span>数据统计</h2>
+    <div id="statsBox"></div>
+    <div class="footer-actions">
+      <button class="btn btn-ghost" id="resetStatsBtn">清空比分（保留球员）</button>
+      <button class="btn btn-danger" id="resetAllBtn">全部重置</button>
+    </div>
+    <p class="hint">规则：每局先到 <b id="hintTarget">21</b> 分且领先 2 分者胜；平分后需连胜 2 分，最高 <b id="hintCap">30</b> 分封顶。
+      轮转采用队列制：到场球员先进先出，下场球员自动排到队尾，保证每人上场次数均衡。数据自动保存在本浏览器。</p>
+  </section>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+(function(){
+  "use strict";
+  const STORAGE_KEY = "badminton_rotation_v1";
+  const MIN_TARGET = 5, MAX_TARGET = 99;
+  const targetScore = () => state.target || 21;          // 每局目标分
+  const capScore = () => targetScore() + 9;             // 封顶分（21→30 / 15→24 / 11→20）
+
+  /** @type {{players:Array, queue:number[], courtCount:number, mode:string, target:number, nextId:number, courts:Array, history:Array}} */
+  let state = load() || {
+    players: [],          // {id,name,played,wins,points}
+    queue: [],            // 等待队列中的球员 id（先进先出）
+    courtCount: 2,
+    mode: "doubles",
+    target: 21,
+    nextId: 1,
+    courts: [],           // 自由轮转：{a:[id],b:[id],sa,sb,status:'idle'|'playing'|'done',winner}
+    matches: [],         // 预设赛程：[{a:[id],b:[id],sa,sb,status:'pending'|'playing'|'done',winner}]
+    history: []
+  };
+
+  function save(){ try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }catch(e){} }
+  function load(){ try{ return JSON.parse(localStorage.getItem(STORAGE_KEY)); }catch(e){ return null; } }
+
+  const perCourt = () => state.mode === "doubles" ? 4 : 2;
+  const inScheduleMode = () => (state.matches || []).length > 0;
+  const activeMatchIndex = () => state.matches.findIndex(m => m.status !== "done");
+  const playerById = id => state.players.find(p => p.id === id);
+  const onCourtIds = () => state.courts.flatMap(c => c.status === "playing" ? [...c.a, ...c.b] : []);
+
+  /* ---------- 球员 ---------- */
+  function addPlayer(){
+    const input = document.getElementById("nameInput");
+    const name = input.value.trim();
+    if(!name) return;
+    if(state.players.some(p => p.name === name)){ toast("已有同名球员"); return; }
+    const p = {id: state.nextId++, name, played:0, wins:0, points:0};
+    state.players.push(p);
+    state.queue.push(p.id);
+    input.value = "";
+    save(); renderAll();
+  }
+  function removePlayer(id){
+    if(inScheduleMode()){ toast("已生成赛程，请先「清除赛程」再增减球员"); return; }
+    if(onCourtIds().includes(id)){ toast("该球员正在场上，请先结束比赛"); return; }
+    state.players = state.players.filter(p => p.id !== id);
+    state.queue = state.queue.filter(x => x !== id);
+    // 从已排好但未开赛的场地中撤下
+    state.courts.forEach(c => {
+      if(c.status !== "playing"){ c.a = c.a.filter(x=>x!==id); c.b = c.b.filter(x=>x!==id); }
+    });
+    save(); renderAll();
+  }
+
+  /* ---------- 场地结构 ---------- */
+  function syncCourts(){
+    const n = state.courtCount;
+    while(state.courts.length < n){
+      state.courts.push({a:[], b:[], sa:0, sb:0, status:"idle", winner:null});
+    }
+    while(state.courts.length > n){
+      const c = state.courts.pop();
+      if(c && c.status !== "playing") [...c.a, ...c.b].forEach(id => state.queue.unshift(id));
+    }
+  }
+  function emptyCourt(c){ return c.a.length + c.b.length === 0; }
+
+  /* ---------- 轮转 ---------- */
+  // 为空闲且无人的场地从队首安排球员；同场 4 人随机分队
+  function rotate(){
+    syncCourts();
+    const need = perCourt();
+    state.courts.forEach(c => {
+      if(c.status === "playing") return;
+      if(!emptyCourt(c)) return; // 已排好未开赛的保留
+      if(state.queue.length < need) return;
+      const picked = state.queue.splice(0, need);
+      shuffle(picked);
+      const half = need / 2;
+      c.a = picked.slice(0, half);
+      c.b = picked.slice(half);
+      c.sa = 0; c.sb = 0; c.status = "idle"; c.winner = null;
+    });
+    save(); renderAll();
+  }
+
+  /* ---------- 预设赛程：公平随机排程 ---------- */
+  function shuffledIndices(n){
+    const a = Array.from({length:n}, (_, i) => i);
+    shuffle(a);
+    return a;
+  }
+  // 单次构建：返回 {rounds, score} 或 null。score = 相邻局重叠人数（越小越公平）
+  function buildRounds(rounds, k){
+    const n = state.players.length;
+    const slots = rounds * k;
+    const base = Math.floor(slots / n);          // 每人至少打 base 局
+    let extra = slots - base * n;              // 多出的名额随机分给 extra 人（多打1局）
+    const quota = state.players.map(() => base);
+    shuffledIndices(n).slice(0, extra).forEach(i => quota[i]++);
+
+    const result = [];
+    let prev = new Set();
+    for(let r = 0; r < rounds; r++){
+      const roundsAfter = rounds - r - 1;
+      const avail = quota.map((q, i) => i).filter(i => quota[i] > 0);
+      // 硬约束：剩余局数已不够某人消化剩余配额 → 本局必须上，保证排程可行
+      const forced = avail.filter(i => quota[i] > roundsAfter);
+      if(forced.length > k) return null;
+      let pool = avail.filter(i => !forced.includes(i));
+      const picked = forced.map(i => i);
+      while(picked.length < k){
+        if(pool.length === 0) return null;
+        // 软约束：上一局打过的人权重降低，尽量不连场
+        const weights = pool.map(i => prev.has(i) ? 0.12 : 1);
+        const idx = weightedPick(pool, weights);
+        picked.push(pool[idx]);
+        pool.splice(idx, 1);
+      }
+      picked.forEach(i => quota[i]--);
+      const ids = picked.map(i => state.players[i].id);
+      shuffle(ids);                             // 随机分队
+      result.push({a: ids.slice(0, k/2), b: ids.slice(k/2), sa:0, sb:0, status:"pending", winner:null});
+      prev = new Set(picked);
+    }
+    let score = 0;
+    for(let r = 1; r < result.length; r++){
+      const s = new Set([...result[r-1].a, ...result[r-1].b]);
+      [...result[r].a, ...result[r].b].forEach(id => { if(s.has(id)) score++; });
+    }
+    return {rounds: result, score};
+  }
+  function weightedPick(arr, weights){
+    const total = weights.reduce((s, w) => s + w, 0);
+    let r = Math.random() * total;
+    for(let i = 0; i < arr.length; i++){ if((r -= weights[i]) <= 0) return i; }
+    return arr.length - 1;
+  }
+
+  function generateSchedule(){
+    if(state.courts.some(c => c.status === "playing") || state.matches.some(m => m.status === "playing")){
+      toast("有比赛进行中，结束后再生成赛程"); return;
+    }
+    const rounds = Math.floor(Number(document.getElementById("roundsInput").value));
+    if(!Number.isFinite(rounds) || rounds < 1 || rounds > 50){ toast("总局数需在 1–50 之间"); return; }
+    const k = perCourt();
+    if(state.players.length < k){ toast(`${state.mode==="doubles"?"双打":"单打"}至少需要 ${k} 名球员`); return; }
+    // 自由模式中已排好的人员先归队
+    state.courts.forEach(c => {
+      if(c.status !== "playing"){
+        [...c.a, ...c.b].forEach(id => state.queue.push(id));
+        c.a=[]; c.b=[]; c.sa=0; c.sb=0; c.status="idle"; c.winner=null;
+      }
+    });
+    let best = null, bestScore = Infinity;
+    for(let attempt = 0; attempt < 300; attempt++){
+      const r = buildRounds(rounds, k);
+      if(r && r.score < bestScore){ bestScore = r.score; best = r.rounds; }
+      if(bestScore === 0) break;
+    }
+    state.matches = best || [];
+    save(); renderAll();
+    toast(`已公平生成 ${rounds} 局赛程`);
+  }
+  function clearSchedule(){
+    if(state.matches.some(m => m.status === "playing")){ toast("有比赛进行中，无法清除"); return; }
+    state.matches = [];
+    save(); renderAll();
+  }
+
+  /* ---------- 预设赛程：比赛操作 ---------- */
+  function startScheduled(i){
+    const m = state.matches[i];
+    if(!m || m.status !== "pending") return;
+    if(i !== activeMatchIndex()){ toast("请按顺序进行，先完成前面的局"); return; }
+    m.status = "playing";
+    save(); renderAll();
+  }
+  function bumpScheduled(i, side, delta){
+    const m = state.matches[i];
+    if(!m || m.status !== "playing") return;
+    if(side === "a") m.sa = Math.max(0, m.sa + delta);
+    else m.sb = Math.max(0, m.sb + delta);
+    if(isFinished(m.sa, m.sb)){ finishScheduled(i); return; }
+    save(); renderAll();
+  }
+  function finishScheduled(i, manualWinner){
+    const m = state.matches[i];
+    if(!m || m.status !== "playing") return;
+    let win = manualWinner;
+    if(!win){
+      if(isFinished(m.sa, m.sb)) win = m.sa > m.sb ? "a" : "b";
+      else { toast("尚未达到获胜分数（可手动指定胜方结束）"); return; }
+    }
+    recordResult(m, win);
+    m.winner = win; m.status = "done";
+    save(); renderAll();
+    toast(`第 ${i+1} 局结束 🎉`);
+  }
+
+  function reshuffle(idx){
+    const c = state.courts[idx];
+    if(!c || c.status === "playing") return;
+    const all = [...c.a, ...c.b];
+    shuffle(all);
+    const half = all.length / 2;
+    c.a = all.slice(0, half); c.b = all.slice(half);
+    save(); renderAll();
+  }
+  function returnToQueue(idx){
+    const c = state.courts[idx];
+    if(!c || c.status === "playing") return;
+    [...c.a, ...c.b].forEach(id => state.queue.push(id));
+    c.a = []; c.b = []; c.sa = 0; c.sb = 0; c.status = "idle"; c.winner = null;
+    save(); renderAll();
+  }
+
+  /* ---------- 比赛 ---------- */
+  function startMatch(idx){
+    const c = state.courts[idx];
+    if(!c || c.a.length + c.b.length !== perCourt()){ toast("人数不足，无法开赛"); return; }
+    c.status = "playing"; save(); renderAll();
+  }
+  function bumpScore(idx, side, delta){
+    const c = state.courts[idx];
+    if(!c || c.status !== "playing") return;
+    if(side === "a") c.sa = Math.max(0, c.sa + delta);
+    else c.sb = Math.max(0, c.sb + delta);
+    if(isFinished(c.sa, c.sb)){ finishMatch(idx); return; }
+    save(); renderAll();
+  }
+  function isFinished(sa, sb){
+    const t = targetScore(), cap = capScore();
+    if(sa >= cap || sb >= cap) return true;                 // 封顶
+    if(sa >= t && sa - sb >= 2) return true;
+    if(sb >= t && sb - sa >= 2) return true;
+    return false;
+  }
+  // 通用：把一局结果计入球员统计与历史（m: {a,b,sa,sb}）
+  function recordResult(m, win){
+    const winIds = win === "a" ? m.a : m.b;
+    [...m.a, ...m.b].forEach(id => {
+      const p = playerById(id); if(!p) return;
+      p.played += 1;
+      if(winIds.includes(id)) p.wins += 1;
+      p.points += m.a.includes(id) ? m.sa : m.sb;
+    });
+    state.history.unshift({
+      a: m.a.map(id=>playerById(id)?.name).join(" / "),
+      b: m.b.map(id=>playerById(id)?.name).join(" / "),
+      sa:m.sa, sb:m.sb, win, t: Date.now()
+    });
+    state.history = state.history.slice(0, 20);
+  }
+  function finishMatch(idx, manualWinner){
+    const c = state.courts[idx];
+    if(!c || c.status !== "playing") return;
+    let win = manualWinner;
+    if(!win){
+      if(isFinished(c.sa, c.sb)) win = c.sa > c.sb ? "a" : "b";
+      else { toast("尚未达到获胜分数（可手动指定胜方结束）"); return; }
+    }
+    recordResult(c, win);
+    c.winner = win; c.status = "done";
+    save(); renderAll();
+    toast("比赛结束 🎉");
+  }
+  // 手动结束：选择胜方
+  function manualFinish(idx, win){
+    const c = state.courts[idx];
+    if(!c || c.status !== "playing") return;
+    finishMatch(idx, win);
+  }
+  // 下一轮：打完的场地队员回队尾，然后重新安排
+  function nextRound(){
+    state.courts.forEach(c => {
+      if(c.status === "done"){
+        [...c.a, ...c.b].forEach(id => state.queue.push(id));
+        c.a = []; c.b = []; c.sa = 0; c.sb = 0; c.status = "idle"; c.winner = null;
+      }
+    });
+    rotate();
+  }
+
+  /* ---------- 工具 ---------- */
+  function shuffle(arr){
+    for(let i = arr.length - 1; i > 0; i--){
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+  }
+  let toastTimer;
+  function toast(msg){
+    const el = document.getElementById("toast");
+    el.textContent = msg; el.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(()=>el.classList.remove("show"), 1800);
+  }
+
+  /* ---------- 渲染 ---------- */
+  function namesHtml(ids){
+    if(ids.length === 0) return '<span class="empty-slot">虚位以待</span>';
+    return ids.map(id => esc(playerById(id)?.name || "?")).join(" / ");
+  }
+  function esc(s){ return String(s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+
+  function renderPlayers(){
+    const box = document.getElementById("playerChips");
+    if(state.players.length === 0){
+      box.innerHTML = '<span class="empty-slot">还没有球员，先添加吧</span>';
+      return;
+    }
+    box.innerHTML = state.players.map(p =>
+      `<span class="chip">${esc(p.name)}<button title="删除" data-del="${p.id}">×</button></span>`
+    ).join("");
+  }
+
+  function renderQueue(){
+    if(inScheduleMode()){
+      const done = state.matches.filter(m => m.status === "done").length;
+      const live = state.matches.some(m => m.status === "playing");
+      document.getElementById("queueInfo").innerHTML =
+        `共 <b>${state.players.length}</b> 人 · 赛程 <b>${done}/${state.matches.length}</b> 局已完成` +
+        (live ? " · 当前有 <b>1</b> 局比赛中" : " · 按局次顺序进行");
+      return;
+    }
+    const onCourt = new Set(onCourtIds());
+    const qNames = state.queue.map(id => playerById(id)?.name).filter(Boolean);
+    const playing = [...onCourt].map(id => playerById(id)?.name).filter(Boolean);
+    const seated = state.courts
+      .filter(c => c.status !== "playing")
+      .flatMap(c => [...c.a, ...c.b]).map(id => playerById(id)?.name).filter(Boolean);
+    document.getElementById("queueInfo").innerHTML =
+      `共 <b>${state.players.length}</b> 人 · 场上 <b>${playing.length}</b> 人${seated.length?` · 已排好 <b>${seated.length}</b> 人`:""} · 候场 <b>${qNames.length}</b> 人` +
+      (qNames.length ? `　候场顺序：${qNames.map(esc).join(" → ")}` : "");
+  }
+
+  const partnerNames = ids => ids.map(id => esc(playerById(id)?.name || "?")).join("、");
+
+  function renderSchedule(){
+    const box = document.getElementById("scheduleBox");
+    const title = document.getElementById("scheduleTitle");
+    const clearBtn = document.getElementById("clearScheduleBtn");
+    if(inScheduleMode()){
+      title.textContent = `赛程安排（共 ${state.matches.length} 局 · ${state.mode==="doubles"?"双打":"单打"} · ${targetScore()} 分制）`;
+      clearBtn.style.display = "";
+      const active = activeMatchIndex();
+      const rows = state.matches.map((m, i) => {
+        let right;
+        if(m.status === "pending"){
+          right = i === active
+            ? `<button class="row-btn" data-act="mstart" data-i="${i}">▶ 开始第 ${i+1} 局</button>`
+            : '<span class="mstatus wait">等待中</span>';
+        }else if(m.status === "playing"){
+          right = `<span class="mstatus live">比赛中 ${m.sa}:${m.sb}</span>`;
+        }else{
+          right = `<span class="mstatus over">${m.sa} : ${m.sb}　${m.winner==="a"?"蓝方胜 🟦":"橙方胜 🟧"}</span>`;
+        }
+        return `
+        <div class="match-row ${m.status}">
+          <span class="round-badge">第 ${i+1} 局</span>
+          <span class="side a">${partnerNames(m.a)}</span>
+          <span class="vs2">VS</span>
+          <span class="side b">${partnerNames(m.b)}</span>
+          ${right}
+        </div>`;
+      }).join("");
+      // 出场次数统计，验证公平性
+      const counts = state.players.map(p => ({
+        name: p.name,
+        c: state.matches.reduce((s, m) => s + (m.a.includes(p.id) || m.b.includes(p.id) ? 1 : 0), 0)
+      }));
+      const doneCount = state.matches.filter(m => m.status === "done").length;
+      const fair = `<div class="fair-row">进度 <b>${doneCount}/${state.matches.length}</b> 局 ·
+        每人上场：${counts.map(x => `${esc(x.name)} <b>${x.c}</b>`).join("　")}
+        <br>最多相差 <b>${Math.max(...counts.map(x=>x.c), 0) - Math.min(...counts.map(x=>x.c), 0)}</b> 局，随机分队，公平轮转</div>`;
+      box.innerHTML = rows + fair;
+      return;
+    }
+    title.textContent = "本轮赛程（谁和谁打）";
+    clearBtn.style.display = "none";
+    const arranged = state.courts.map((c, i) => ({c, i})).filter(x => !emptyCourt(x.c));
+    if(arranged.length === 0){
+      box.innerHTML = '<div class="empty-tip">添加球员后点击「按局数生成赛程」，这里会逐局显示谁和谁打；也可用「安排下一轮」自由轮转</div>';
+      return;
+    }
+    const rows = arranged.map(({c, i}) => {
+      let status;
+      if(c.status === "idle") status = '<span class="mstatus wait">待开始</span>';
+      else if(c.status === "playing") status = `<span class="mstatus live">比赛中 ${c.sa}:${c.sb}</span>`;
+      else status = `<span class="mstatus over">已结束 ${c.sa}:${c.sb} · ${c.winner==="a"?"A":"B"}队胜</span>`;
+      return `
+        <div class="match-row">
+          <span class="court-badge">场地 ${i+1}</span>
+          <span class="side a">${partnerNames(c.a)}</span>
+          <span class="vs2">VS</span>
+          <span class="side b">${partnerNames(c.b)}</span>
+          ${status}
+        </div>`;
+    }).join("");
+    const waitNames = state.queue.map(id => esc(playerById(id)?.name)).filter(Boolean);
+    const waiting = waitNames.length
+      ? `<div class="waiting-row">候场（下一轮按此顺序上场）：<b>${waitNames.join(" → ")}</b></div>`
+      : '<div class="waiting-row">候场：<b>无人候场</b>，全部球员都已安排</div>';
+    box.innerHTML = rows + waiting;
+  }
+
+  function renderCourts(){
+    syncCourts();
+    const box = document.getElementById("courts");
+    if(inScheduleMode()){ renderScheduledCourt(box); return; }
+    box.innerHTML = state.courts.map((c, i) => {
+      const tagText = c.status === "playing" ? "比赛中" : c.status === "done" ? "已结束" : emptyCourt(c) ? "空闲" : "已排好";
+      let actions = "";
+      if(c.status === "idle"){
+        const enough = c.a.length + c.b.length === perCourt();
+        actions = `
+          <button class="btn btn-primary" data-act="start" data-i="${i}" ${enough?"":"disabled"}>开始比赛</button>
+          <button class="btn btn-ghost" data-act="shuffle" data-i="${i}" ${enough?"":"disabled"}>随机分队</button>
+          <button class="btn btn-ghost" data-act="back" data-i="${i}" ${emptyCourt(c)?"disabled":""}>放回队列</button>`;
+      }else if(c.status === "playing"){
+        actions = `
+          <button class="btn btn-ghost" data-act="winA" data-i="${i}">A 胜结束</button>
+          <button class="btn btn-ghost" data-act="winB" data-i="${i}">B 胜结束</button>`;
+      }else{
+        actions = `<button class="btn btn-blue" data-act="nextone" data-i="${i}">队员归队并安排</button>`;
+      }
+      const result = c.status === "done"
+        ? `<div class="result">${c.winner==="a"?"🔵 A 队获胜！":"🟠 B 队获胜！"}</div>` : "";
+      return `
+      <div class="court">
+        <div class="title"><span>${state.mode==="doubles"?"双打":"单打"}场地 ${i+1} · ${targetScore()} 分制</span>
+          <span class="tag ${c.status}">${tagText}</span></div>
+        <div class="teams">
+          <div class="team a">
+            <div class="names">${namesHtml(c.a)}</div>
+            <div class="vs-score">${c.sa}</div>
+          </div>
+          <div class="vs">VS</div>
+          <div class="team b">
+            <div class="names">${namesHtml(c.b)}</div>
+            <div class="vs-score">${c.sb}</div>
+          </div>
+        </div>
+        ${c.status === "playing" ? `
+        <div class="score-ctrls">
+          <div class="grp">
+            <button class="score-btn minus-a" data-act="minus" data-side="a" data-i="${i}">−</button>
+            <button class="score-btn plus-a" data-act="plus" data-side="a" data-i="${i}">+</button>
+          </div>
+          <div class="grp">
+            <button class="score-btn minus-b" data-act="minus" data-side="b" data-i="${i}">−</button>
+            <button class="score-btn plus-b" data-act="plus" data-side="b" data-i="${i}">+</button>
+          </div>
+        </div>` : ""}
+        ${result}
+        <div class="court-actions">${actions}</div>
+      </div>`;
+    }).join("");
+  }
+
+  // 赛程模式：当前局的大计分卡（最多1张），全部打完则显示完赛横幅
+  function renderScheduledCourt(box){
+    const idx = activeMatchIndex();
+    if(idx === -1){
+      box.innerHTML = `<div class="finish-banner">🏸 ${state.matches.length} 局全部打完啦！
+        <small>比分已记录在上方赛程列表，可调整局数后重新「按局数生成赛程」再来一轮</small></div>`;
+      return;
+    }
+    const m = state.matches[idx];
+    const playing = m.status === "playing";
+    const tag = playing
+      ? '<span class="tag playing">比赛中</span>'
+      : '<span class="tag idle">待开始</span>';
+    const actions = playing
+      ? `<button class="btn btn-ghost" data-act="mwinA" data-i="${idx}">蓝方胜结束</button>
+         <button class="btn btn-ghost" data-act="mwinB" data-i="${idx}">橙方胜结束</button>`
+      : `<button class="btn btn-primary" data-act="mstart" data-i="${idx}">▶ 开始第 ${idx+1} 局</button>`;
+    box.innerHTML = `
+      <div class="court" style="max-width:520px;margin:0 auto;">
+        <div class="title">
+          <span>第 ${idx+1} / ${state.matches.length} 局 · ${state.mode==="doubles"?"双打":"单打"} · ${targetScore()} 分制</span>
+          ${tag}
+        </div>
+        <div class="teams">
+          <div class="team a">
+            <div class="names">${namesHtml(m.a)}</div>
+            <div class="vs-score">${m.sa}</div>
+          </div>
+          <div class="vs">VS</div>
+          <div class="team b">
+            <div class="names">${namesHtml(m.b)}</div>
+            <div class="vs-score">${m.sb}</div>
+          </div>
+        </div>
+        ${playing ? `
+        <div class="score-ctrls">
+          <div class="grp">
+            <button class="score-btn minus-a" data-act="mminus" data-side="a" data-i="${idx}">−</button>
+            <button class="score-btn plus-a" data-act="mplus" data-side="a" data-i="${idx}">+</button>
+          </div>
+          <div class="grp">
+            <button class="score-btn minus-b" data-act="mminus" data-side="b" data-i="${idx}">−</button>
+            <button class="score-btn plus-b" data-act="mplus" data-side="b" data-i="${idx}">+</button>
+          </div>
+        </div>` : ""}
+        <div class="court-actions">${actions}</div>
+      </div>`;
+  }
+
+  function renderStats(){
+    const box = document.getElementById("statsBox");
+    if(state.players.length === 0){
+      box.innerHTML = '<div class="empty-tip">暂无数据</div>'; return;
+    }
+    const rows = [...state.players]
+      .map(p => ({...p, wr: p.played ? p.wins / p.played : 0}))
+      .sort((x,y) => y.wins - x.wins || y.played - x.played || x.name.localeCompare(y.name, "zh"));
+    box.innerHTML = `
+      <table>
+        <thead><tr><th>球员</th><th>场次</th><th>胜场</th><th>胜率</th><th>累计得分</th></tr></thead>
+        <tbody>
+        ${rows.map((p, idx) => `
+          <tr>
+            <td><span class="rank ${idx<3?'r'+(idx+1):''}">${idx+1}</span>${esc(p.name)}</td>
+            <td>${p.played}</td>
+            <td>${p.wins}</td>
+            <td class="wr">${p.played ? Math.round(p.wr*100)+"%" : "—"}</td>
+            <td>${p.points}</td>
+          </tr>`).join("")}
+        </tbody>
+      </table>`;
+  }
+
+  function renderAll(){
+    syncCourts();
+    renderPlayers(); renderQueue(); renderSchedule(); renderCourts(); renderStats();
+    document.getElementById("hintTarget").textContent = targetScore();
+    document.getElementById("hintCap").textContent = capScore();
+    syncTargetUI();
+  }
+
+  // 同步分制控件选中态（不触发事件）
+  function syncTargetUI(){
+    const t = targetScore();
+    document.querySelectorAll("#targetSeg button").forEach(b =>
+      b.classList.toggle("on", Number(b.dataset.target) === t));
+    const input = document.getElementById("targetCustom");
+    const isPreset = [11, 15, 21].includes(t);
+    input.classList.toggle("on", !isPreset);
+    if(document.activeElement !== input) input.value = isPreset ? "" : t;
+  }
+
+  /* ---------- 事件 ---------- */
+  document.getElementById("addBtn").addEventListener("click", addPlayer);
+  document.getElementById("nameInput").addEventListener("keydown", e => { if(e.key === "Enter") addPlayer(); });
+
+  document.getElementById("playerChips").addEventListener("click", e => {
+    const btn = e.target.closest("[data-del]");
+    if(btn) removePlayer(Number(btn.dataset.del));
+  });
+
+  document.getElementById("courtCount").addEventListener("change", e => {
+    state.courtCount = Number(e.target.value);
+    syncCourts(); save(); renderAll();
+  });
+
+  document.getElementById("modeSeg").addEventListener("click", e => {
+    const b = e.target.closest("button[data-mode]");
+    if(!b) return;
+    if(hasPlaying()){ toast("有比赛进行中，暂不能切换赛制"); return; }
+    state.mode = b.dataset.mode;
+    document.querySelectorAll("#modeSeg button").forEach(x => x.classList.toggle("on", x === b));
+    // 赛制变化，已生成的赛程作废（人数结构不同）
+    state.matches = [];
+    // 切换赛制后排好的人员回队列
+    state.courts.forEach(c => {
+      if(c.status !== "playing"){
+        [...c.a, ...c.b].forEach(id => state.queue.push(id));
+        c.a=[]; c.b=[]; c.sa=0; c.sb=0; c.winner=null; c.status="idle";
+      }
+    });
+    save(); renderAll();
+  });
+
+  function hasPlaying(){
+    return state.courts.some(c => c.status === "playing") ||
+           state.matches.some(m => m.status === "playing");
+  }
+  function setTarget(t){
+    t = Math.floor(Number(t));
+    if(!Number.isFinite(t) || t < MIN_TARGET || t > MAX_TARGET){
+      toast(`每局分数需在 ${MIN_TARGET}–${MAX_TARGET} 之间`);
+      syncTargetUI();
+      return;
+    }
+    if(hasPlaying()){ toast("有比赛进行中，结束后再修改分制"); syncTargetUI(); return; }
+    state.target = t;
+    save(); renderAll();
+  }
+  document.getElementById("targetSeg").addEventListener("click", e => {
+    const b = e.target.closest("button[data-target]");
+    if(b) setTarget(b.dataset.target);
+  });
+  document.getElementById("targetCustom").addEventListener("change", e => setTarget(e.target.value));
+
+  document.getElementById("rotateBtn").addEventListener("click", () => {
+    if(inScheduleMode()){ toast("当前为赛程模式，点「清除赛程」后可使用自由轮转"); return; }
+    if(state.players.length < perCourt()){ toast(`球员不足，${state.mode==="doubles"?"双打":"单打"}至少 ${perCourt()} 人`); return; }
+    rotate();
+  });
+
+  document.getElementById("genScheduleBtn").addEventListener("click", generateSchedule);
+  document.getElementById("roundsInput").addEventListener("keydown", e => { if(e.key === "Enter") generateSchedule(); });
+  document.getElementById("clearScheduleBtn").addEventListener("click", clearSchedule);
+
+  // 赛程列表里的行内按钮（开始第N局）
+  document.getElementById("scheduleBox").addEventListener("click", e => {
+    const btn = e.target.closest("[data-act]");
+    if(btn && btn.dataset.act === "mstart") startScheduled(Number(btn.dataset.i));
+  });
+
+  document.getElementById("courts").addEventListener("click", e => {
+    const btn = e.target.closest("[data-act]");
+    if(!btn) return;
+    const i = Number(btn.dataset.i);
+    switch(btn.dataset.act){
+      case "start": startMatch(i); break;
+      case "shuffle": reshuffle(i); break;
+      case "back": returnToQueue(i); break;
+      case "plus": bumpScore(i, btn.dataset.side, 1); break;
+      case "minus": bumpScore(i, btn.dataset.side, -1); break;
+      case "winA": manualFinish(i, "a"); break;
+      case "winB": manualFinish(i, "b"); break;
+      case "mstart": startScheduled(i); break;
+      case "mplus": bumpScheduled(i, btn.dataset.side, 1); break;
+      case "mminus": bumpScheduled(i, btn.dataset.side, -1); break;
+      case "mwinA": finishScheduled(i, "a"); break;
+      case "mwinB": finishScheduled(i, "b"); break;
+      case "nextone": {
+        const c = state.courts[i];
+        if(c && c.status === "done"){
+          [...c.a, ...c.b].forEach(id => state.queue.push(id));
+          c.a=[]; c.b=[]; c.sa=0; c.sb=0; c.status="idle"; c.winner=null;
+          rotate();
+        }
+        break;
+      }
+    }
+  });
+
+  document.getElementById("resetStatsBtn").addEventListener("click", () => {
+    if(hasPlaying()){ toast("有比赛进行中，结束后再清空"); return; }
+    if(!confirm("确定清空所有比分和统计吗？（球员名单保留）")) return;
+    state.players.forEach(p => { p.played=0; p.wins=0; p.points=0; });
+    if(inScheduleMode()){
+      // 赛程保留，比分归零、局次重置为待开始
+      state.matches.forEach(m => { m.sa=0; m.sb=0; m.status="pending"; m.winner=null; });
+    }
+    state.courts.forEach(c => {
+      if(c.status !== "playing"){ [...c.a, ...c.b].forEach(id => state.queue.push(id));
+        c.a=[]; c.b=[]; c.sa=0; c.sb=0; c.status="idle"; c.winner=null; }
+    });
+    state.history = [];
+    save(); renderAll();
+  });
+
+  document.getElementById("resetAllBtn").addEventListener("click", () => {
+    if(!confirm("确定全部重置吗？将删除所有球员和数据。")) return;
+    localStorage.removeItem(STORAGE_KEY);
+    location.reload();
+  });
+
+  // init
+  document.getElementById("courtCount").value = String(state.courtCount);
+  document.querySelectorAll("#modeSeg button").forEach(x => x.classList.toggle("on", x.dataset.mode === state.mode));
+  // 兼容旧数据
+  state.players.forEach(p => { p.played=p.played||0; p.wins=p.wins||0; p.points=p.points||0; });
+  if(!state.target) state.target = 21;
+  if(!Array.isArray(state.matches)) state.matches = [];
+  renderAll();
+})();
+</script>
+</body>
+</html>
