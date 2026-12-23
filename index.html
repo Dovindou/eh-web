@@ -1,0 +1,1351 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="h-full" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>深蹲计数 · MediaPipe Pose</title>
+
+  <!-- Tailwind CSS（Play CDN 版：无需构建，浏览器直接生效） -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <style>
+    html,
+    body {
+      height: 100%;
+    }
+
+    body {
+      -webkit-tap-highlight-color: transparent;
+      font-family: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, -apple-system,
+        "Segoe UI", sans-serif;
+    }
+
+    /* 视频舞台比例：手机竖屏用 4:3，桌面（≥1024px）用 16:10，避免画面过扁 */
+    .stage {
+      aspect-ratio: 4 / 3;
+    }
+
+    @media (min-width: 1024px) {
+      .stage {
+        aspect-ratio: 16 / 10;
+      }
+    }
+
+    /* 前置摄像头镜像显示，更符合"照镜子"的直觉 */
+    .mirrored {
+      transform: scaleX(-1);
+    }
+
+    /* 加载动画 */
+    .spinner {
+      animation: spin 0.9s linear infinite;
+    }
+
+    @keyframes spin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+
+    /* 手机竖屏：舞台改为 3:4，配合居中布局，人像更饱满 */
+    @media (max-width: 640px) {
+      .stage {
+        aspect-ratio: 3 / 4;
+      }
+    }
+
+    /* ---------- 浅色主题：覆盖用到的深色工具类 ---------- */
+    html[data-theme="light"] body {
+      background-color: #f1f5f9;
+      color: #0f172a;
+    }
+
+    html[data-theme="light"] .bg-slate-950 { background-color: #f1f5f9 !important; }
+    html[data-theme="light"] .bg-slate-950\/85 { background-color: rgba(241, 245, 249, 0.92) !important; }
+    html[data-theme="light"] .bg-slate-900 { background-color: #ffffff !important; }
+    html[data-theme="light"] .bg-slate-900\/80 { background-color: rgba(255, 255, 255, 0.85) !important; }
+    html[data-theme="light"] .bg-slate-900\/60 { background-color: #ffffff !important; }
+    html[data-theme="light"] .bg-slate-800\/40 { background-color: #f8fafc !important; }
+    html[data-theme="light"] .bg-slate-700\/30 { background-color: #f1f5f9 !important; }
+    html[data-theme="light"] .bg-slate-700 { background-color: #e2e8f0 !important; }
+
+    html[data-theme="light"] .border-slate-800 { border-color: #e2e8f0 !important; }
+    html[data-theme="light"] .border-slate-700 { border-color: #cbd5e1 !important; }
+    html[data-theme="light"] .border-slate-600 { border-color: #94a3b8 !important; }
+
+    html[data-theme="light"] .text-slate-100 { color: #0f172a !important; }
+    html[data-theme="light"] .text-slate-200 { color: #1e293b !important; }
+    html[data-theme="light"] .text-slate-300 { color: #334155 !important; }
+    html[data-theme="light"] .text-slate-400 { color: #64748b !important; }
+    html[data-theme="light"] .text-slate-500 { color: #64748b !important; }
+    html[data-theme="light"] .text-sky-300 { color: #0284c7 !important; }
+    html[data-theme="light"] .text-emerald-300 { color: #047857 !important; }
+    html[data-theme="light"] .text-emerald-400 { color: #059669 !important; }
+    html[data-theme="light"] .text-amber-300 { color: #b45309 !important; }
+    html[data-theme="light"] .text-rose-300 { color: #be123c !important; }
+    html[data-theme="light"] .text-rose-400 { color: #e11d48 !important; }
+    html[data-theme="light"] .text-orange-300 { color: #c2410c !important; }
+  </style>
+</head>
+
+<body class="h-full bg-slate-950 text-slate-100 antialiased">
+  <div class="mx-auto flex min-h-full w-full max-w-6xl flex-col gap-5 px-4 py-5 sm:px-6 lg:py-8">
+    <!-- ===================== 顶部标题栏 ===================== -->
+    <header class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 class="text-xl font-semibold tracking-tight sm:text-2xl">深蹲计数 · MediaPipe Pose</h1>
+        <p class="mt-1 text-xs text-slate-400 sm:text-sm">
+          第四版：实时骨架 + 膝/髋角度 + 深蹲计数 + 动作提示
+        </p>
+      </div>
+
+      <!-- 状态胶囊 + 主题切换 -->
+      <div class="flex items-center gap-2">
+        <span
+          id="status"
+          class="inline-flex items-center gap-2 rounded-full border border-slate-700 bg-slate-900/80 px-3 py-1.5 text-xs font-medium text-slate-300"
+        >
+          <span id="statusDot" class="h-2 w-2 rounded-full bg-slate-500"></span>
+          <span id="statusText">未启动</span>
+        </span>
+        <button
+          id="btnTheme"
+          type="button"
+          aria-label="切换深浅色"
+          class="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-700 bg-slate-900/80 text-sm text-slate-300 transition hover:border-slate-500"
+        >
+          ☾
+        </button>
+      </div>
+    </header>
+
+    <!-- ===================== 主体：左侧画面 / 右侧信息 ===================== -->
+    <main class="grid flex-1 grid-cols-1 gap-5 lg:grid-cols-3">
+      <!-- 左：视频 + 画布叠加 -->
+      <section class="mx-auto w-full max-w-xl lg:col-span-2 lg:max-w-none">
+        <div
+          id="stage"
+          class="stage relative w-full overflow-hidden rounded-2xl border border-slate-800 bg-black shadow-2xl shadow-black/40"
+        >
+          <!-- 摄像头画面：object-cover 铺满舞台，镜像显示 -->
+          <video
+            id="video"
+            class="mirrored absolute inset-0 h-full w-full object-cover"
+            playsinline
+            muted
+            autoplay
+          ></video>
+
+          <!-- 关键点画布：与视频完全重叠，同样镜像，保证坐标一致 -->
+          <canvas id="overlay" class="mirrored pointer-events-none absolute inset-0 h-full w-full"></canvas>
+
+          <!-- 遮罩层：加载中 / 未启动 / 摄像头失败 / 运行时错误 -->
+          <div
+            id="mask"
+            class="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-slate-950/85 px-6 text-center backdrop-blur-sm"
+          >
+            <!-- 加载圈：加载时旋转，就绪后隐藏 -->
+            <div
+              id="maskSpinner"
+              class="spinner h-9 w-9 rounded-full border-[3px] border-slate-600 border-t-sky-400"
+            ></div>
+            <p id="maskTitle" class="text-base font-medium text-slate-100">正在加载姿态模型…</p>
+            <p id="maskHint" class="max-w-sm text-xs leading-relaxed text-slate-400">
+              首次加载需要下载约 5～8MB 的模型与运行时，请保持网络通畅
+            </p>
+            <!-- 加载失败时显示，点击重试 -->
+            <button
+              id="maskRetry"
+              type="button"
+              class="hidden rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-white transition hover:bg-sky-400"
+            >
+              重新加载
+            </button>
+          </div>
+        </div>
+
+        <!-- 控制按钮 -->
+        <div class="mt-4 flex flex-wrap gap-3">
+          <button
+            id="btnStart"
+            type="button"
+            class="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-sky-500 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-sky-500/25 transition hover:bg-sky-400 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400 disabled:shadow-none sm:flex-none"
+          >
+            开始摄像头
+          </button>
+          <button
+            id="btnStop"
+            type="button"
+            class="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-5 py-3 text-sm font-semibold text-slate-200 transition hover:border-slate-500 hover:bg-slate-800 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none"
+            disabled
+          >
+            停止摄像头
+          </button>
+          <button
+            id="btnReset"
+            type="button"
+            class="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-5 py-3 text-sm font-semibold text-slate-200 transition hover:border-slate-500 hover:bg-slate-800 active:scale-[0.98] sm:flex-none"
+          >
+            重置计数
+          </button>
+        </div>
+
+        <!-- 使用说明 -->
+        <p class="mt-3 rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-3 text-xs leading-relaxed text-slate-400">
+          <span class="mr-1 font-semibold text-sky-400">使用说明</span>
+          使用时请让全身入镜（头顶到脚踝都要在画面内），保持光线充足、背景简洁，识别更稳定。
+        </p>
+      </section>
+
+      <!-- 右：运行信息 -->
+      <aside class="flex flex-col gap-4">
+        <!-- 深蹲计数：总次数 / 当前状态 -->
+        <div class="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <p class="text-xs text-slate-400">深蹲次数</p>
+              <p id="countEl" class="mt-1 text-4xl font-bold leading-none tabular-nums text-sky-300">0</p>
+            </div>
+            <span
+              id="phaseEl"
+              class="whitespace-nowrap rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-300"
+              >站立</span
+            >
+          </div>
+
+          <p class="mt-3 border-t border-slate-800 pt-3 text-[11px] leading-relaxed text-slate-500">
+            下蹲到底、再完全站起，才算 1 次
+          </p>
+        </div>
+
+        <!-- 关节角度：实时数值（已做平滑） -->
+        <div id="angleCard" class="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+          <h2 class="text-sm font-semibold text-slate-300">关节角度</h2>
+
+          <dl class="mt-4 space-y-3 text-sm">
+            <div class="flex items-center justify-between gap-3">
+              <dt class="text-slate-400">膝盖（髋-膝-踝）</dt>
+              <dd id="kneeAngleEl" class="text-lg font-semibold tabular-nums text-sky-300">--°</dd>
+            </div>
+            <div class="flex items-center justify-between gap-3">
+              <dt class="text-slate-400">髋部（肩-髋-膝）</dt>
+              <dd id="hipAngleEl" class="text-lg font-semibold tabular-nums text-sky-300">--°</dd>
+            </div>
+          </dl>
+
+          <p class="mt-3 border-t border-slate-800 pt-3 text-[11px] leading-relaxed text-slate-500">
+            腿伸直时膝盖角度接近 180°，蹲到底约 70~90°
+          </p>
+        </div>
+
+        <!-- 动作提示：不同问题用不同颜色 -->
+        <div class="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+          <h2 class="text-sm font-semibold text-slate-300">动作提示</h2>
+          <div id="tipsEl" class="mt-3">
+            <p class="rounded-lg border border-slate-700/60 bg-slate-800/40 px-3 py-2 text-xs text-slate-400">
+              暂无提示
+            </p>
+          </div>
+        </div>
+
+        <!-- 检测状态 -->
+        <div class="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+          <h2 class="text-sm font-semibold text-slate-300">检测状态</h2>
+
+          <dl class="mt-4 space-y-3 text-sm">
+            <div class="flex items-center justify-between">
+              <dt class="text-slate-400">人体</dt>
+              <dd id="infoPerson" class="font-medium text-slate-200">未检测到</dd>
+            </div>
+            <div class="flex items-center justify-between">
+              <dt class="text-slate-400">可见关键点</dt>
+              <dd id="infoPoints" class="font-medium tabular-nums text-slate-200">0 / 33</dd>
+            </div>
+            <div class="flex items-center justify-between">
+              <dt class="text-slate-400">推理帧率</dt>
+              <dd id="infoFps" class="font-medium tabular-nums text-slate-200">--</dd>
+            </div>
+            <div class="flex items-center justify-between">
+              <dt class="text-slate-400">计算后端</dt>
+              <dd id="infoDelegate" class="font-medium text-slate-200">--</dd>
+            </div>
+          </dl>
+        </div>
+
+        <!-- 拍摄建议 -->
+        <div class="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+          <h2 class="text-sm font-semibold text-slate-300">拍摄建议</h2>
+          <ul class="mt-3 space-y-2 text-xs leading-relaxed text-slate-400">
+            <li>· 全身入镜：头顶与脚踝都要在画面内</li>
+            <li>· 侧身或 45° 站位，膝盖弯曲更容易被识别</li>
+            <li>· 光线充足，背景尽量干净</li>
+            <li>· 与镜头保持 2～3 米距离</li>
+          </ul>
+        </div>
+
+        <!-- 调试面板：显示 / 隐藏关键点与角度 -->
+        <div class="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+          <h2 class="text-sm font-semibold text-slate-300">调试</h2>
+          <div class="mt-3 flex flex-col gap-2.5 text-sm">
+            <label class="flex cursor-pointer items-center gap-2 text-slate-400">
+              <input id="chkPose" type="checkbox" checked class="h-4 w-4 accent-sky-500" />
+              显示关键点与骨架
+            </label>
+            <label class="flex cursor-pointer items-center gap-2 text-slate-400">
+              <input id="chkAngles" type="checkbox" checked class="h-4 w-4 accent-sky-500" />
+              显示关节角度
+            </label>
+          </div>
+        </div>
+      </aside>
+    </main>
+
+    <footer class="pb-2 text-center text-[11px] text-slate-500">
+      纯前端运行 · 视频不会离开你的设备 · 提示仅作健身参考
+    </footer>
+  </div>
+
+  <script type="module">
+    // =========================================================================
+    // 1. 配置区：所有可调参数集中在这里
+    //    （不同身高的人主要调 STAND_ANGLE / SQUAT_ANGLE，详见文末调参说明）
+    // =========================================================================
+
+    // —— 深蹲计数阈值（膝盖角度，单位：度）——
+    const STAND_ANGLE = 140; // 站立：膝角 ≥ 该值视为站直
+    const SQUAT_ANGLE = 90; // 下蹲：膝角 ≤ 该值视为蹲到底
+    const RISING_ANGLE = 105; // 起身：从底部回升到该值进入起身阶段（与 SQUAT_ANGLE 之间形成滞回区，防抖）
+
+    // —— 滤波与防抖 ——
+    const SMOOTH_ALPHA = 0.25; // 指数平滑系数（0~1）：越小越稳、越大越跟手
+    const SMOOTH_WINDOW = 3; // 中值滤波窗口（帧）：先取最近 N 帧中位数，再进 EMA
+    const CONFIRM_FRAMES = 3; // 连续多少帧满足条件才允许切换状态
+    const MIN_REP_MS = 350; // 一次完整动作最短耗时，低于该值不计数
+
+    // —— 性能 ——
+    const TARGET_FPS = 30; // 推理帧率上限（手机端可降到 20，降低发热）
+
+    // —— 动作评估阈值（健身参考级别，非医疗级）——
+    const DEEP_ANGLE = 100; // 下蹲最低膝角应 ≤ 该值，否则提示"蹲深不够"
+    const DESCENT_ANGLE = 130; // 膝角低于该值视为"已明显下蹲"，用于深度判定
+    const KNEE_FORWARD_RATIO = 0.15; // 膝盖越过脚尖的距离 / 脚长，超过即提示膝盖前冲
+    const TORSO_LEAN_ANGLE = 45; // 肩髋连线与竖直方向的夹角上限（度）
+
+    // —— 关键点可见度 ——
+    const MIN_VISIBILITY = 0.5; // 低于该值的点不参与绘制与角度计算
+
+    // —— 模型与运行时 ——
+    // 模型地址，按顺序尝试：
+    //   1) 本地 models/ 目录（把 pose_landmarker_lite.task 放进去即可离线运行，需用 http://localhost 打开）
+    //   2) Google 官方存储（需要能访问 storage.googleapis.com）
+    const MODEL_URLS = [
+      './models/pose_landmarker_lite.task',
+      'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
+    ];
+
+    // 运行时（wasm）下载源，按顺序尝试；不写死版本号，跟随 npm 最新版，避免版本号过期
+    const CDN_SOURCES = [
+      {
+        // 可选：完全离线时把 vision_bundle.mjs 与 wasm/ 放进 vendor/ 目录（用 localhost 打开）
+        name: '本地 vendor',
+        lib: './vendor/vision_bundle.mjs',
+        wasm: './vendor/wasm',
+      },
+      {
+        name: 'jsDelivr',
+        lib: 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/vision_bundle.mjs',
+        wasm: 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/wasm',
+      },
+      {
+        name: 'unpkg',
+        lib: 'https://unpkg.com/@mediapipe/tasks-vision/vision_bundle.mjs',
+        wasm: 'https://unpkg.com/@mediapipe/tasks-vision/wasm',
+      },
+    ];
+
+    // 骨架连线（BlazePose 33 点索引）
+    const BONES = [
+      [0, 1], [1, 2], [2, 3], [3, 7],           // 面部左侧
+      [0, 4], [4, 5], [5, 6], [6, 8],           // 面部右侧
+      [9, 10],                                   // 嘴部
+      [11, 12],                                  // 双肩
+      [11, 13], [13, 15],                        // 左臂
+      [12, 14], [14, 16],                        // 右臂
+      [11, 23], [12, 24], [23, 24],              // 躯干
+      [23, 25], [25, 27], [27, 29], [29, 31],    // 左腿
+      [24, 26], [26, 28], [28, 30], [30, 32],    // 右腿
+      [27, 31], [28, 32],                        // 脚部闭合
+    ];
+
+    // =========================================================================
+    // 2. DOM 引用
+    // =========================================================================
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('overlay');
+    const ctx = canvas.getContext('2d');
+    const stage = document.getElementById('stage');
+
+    const mask = document.getElementById('mask');
+    const maskSpinner = document.getElementById('maskSpinner');
+    const maskTitle = document.getElementById('maskTitle');
+    const maskHint = document.getElementById('maskHint');
+
+    const statusDot = document.getElementById('statusDot');
+    const statusText = document.getElementById('statusText');
+
+    const btnStart = document.getElementById('btnStart');
+    const btnStop = document.getElementById('btnStop');
+    const btnReset = document.getElementById('btnReset');
+    const btnTheme = document.getElementById('btnTheme');
+    const maskRetry = document.getElementById('maskRetry');
+    const chkPose = document.getElementById('chkPose');
+    const chkAngles = document.getElementById('chkAngles');
+    const angleCard = document.getElementById('angleCard');
+
+    const infoPerson = document.getElementById('infoPerson');
+    const infoPoints = document.getElementById('infoPoints');
+    const infoFps = document.getElementById('infoFps');
+    const infoDelegate = document.getElementById('infoDelegate');
+
+    const kneeAngleEl = document.getElementById('kneeAngleEl');
+    const hipAngleEl = document.getElementById('hipAngleEl');
+
+    const countEl = document.getElementById('countEl');
+    const phaseEl = document.getElementById('phaseEl');
+    const tipsEl = document.getElementById('tipsEl');
+
+    // =========================================================================
+    // 3. 运行时状态
+    // =========================================================================
+    const app = {
+      landmarker: null,    // PoseLandmarker 实例
+      stream: null,        // 摄像头 MediaStream
+      running: false,      // 是否处于"摄像头 + 推理"运行中
+      rafId: 0,            // requestAnimationFrame 句柄
+      lastVideoTime: -1,   // 上一帧视频时间，用于跳过重复帧
+      lastInferAt: 0,      // 上一次推理的时间戳（帧率控制用）
+    };
+
+    // =========================================================================
+    // 4. 基础工具
+    // =========================================================================
+    /** 给 Promise 套超时，避免个别静态资源卡住整个流程 */
+    function withTimeout(promise, ms, label) {
+      return Promise.race([
+        promise,
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error(`${label}超时（${Math.round(ms / 1000)}s）`)), ms)
+        ),
+      ]);
+    }
+
+    /** 更新右上角状态胶囊 */
+    function setStatus(text, tone = 'idle') {
+      statusText.textContent = text;
+      const color =
+        {
+          idle: 'bg-slate-500',
+          loading: 'bg-amber-400',
+          ready: 'bg-emerald-400',
+          running: 'bg-sky-400',
+          error: 'bg-rose-500',
+        }[tone] || 'bg-slate-500';
+      statusDot.className = `h-2 w-2 rounded-full ${color}`;
+    }
+
+    /** 显示画面遮罩：retry 为 true 时显示"重新加载"按钮 */
+    function showMask(title, { hint = '', spinning = false, retry = false } = {}) {
+      maskTitle.textContent = title;
+      maskHint.textContent = hint;
+      maskSpinner.classList.toggle('hidden', !spinning);
+      maskRetry.classList.toggle('hidden', !retry);
+      mask.classList.remove('hidden');
+    }
+
+    function hideMask() {
+      mask.classList.add('hidden');
+    }
+
+    // =========================================================================
+    // 5. 画布尺寸：跟随舞台尺寸与设备像素比
+    // =========================================================================
+    function resizeCanvas() {
+      const dpr = window.devicePixelRatio || 1;
+      const rect = stage.getBoundingClientRect();
+      canvas.width = Math.round(rect.width * dpr);
+      canvas.height = Math.round(rect.height * dpr);
+      // 之后统一使用 CSS 像素坐标绘制
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(resizeCanvas).observe(stage);
+    }
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    // =========================================================================
+    // 6. 坐标映射：归一化坐标 (0~1) → 画布 CSS 像素
+    //    视频用 object-cover 铺满舞台，需要按"覆盖"规则补偿裁切偏移；
+    //    画布本身也被 CSS 镜像，所以这里直接用原始 x，无需翻转。
+    // =========================================================================
+    function toScreen(nx, ny) {
+      const rect = stage.getBoundingClientRect();
+      const vw = video.videoWidth || 1;
+      const vh = video.videoHeight || 1;
+
+      // cover：取较大的缩放比，保证铺满
+      const scale = Math.max(rect.width / vw, rect.height / vh);
+      const drawW = vw * scale;
+      const drawH = vh * scale;
+      const offsetX = (rect.width - drawW) / 2;
+      const offsetY = (rect.height - drawH) / 2;
+
+      return {
+        x: offsetX + nx * drawW,
+        y: offsetY + ny * drawH,
+      };
+    }
+
+    // =========================================================================
+    // 7. 绘制：骨架连线 + 关键点
+    // =========================================================================
+    function clearCanvas() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+
+    /**
+     * 根据当前状态选骨架配色：
+     * 正常站立 = 绿色，下蹲/起身 = 黄色，检测到动作问题 = 红色
+     */
+    function posePalette(hasIssue) {
+      if (hasIssue) return { bone: 'rgba(244, 63, 94, 0.95)', dot: '#f43f5e', ring: 'rgba(190, 18, 60, 0.9)' };
+      if (squat.state !== 'standing') {
+        return { bone: 'rgba(251, 191, 36, 0.95)', dot: '#fbbf24', ring: 'rgba(180, 83, 9, 0.9)' };
+      }
+      return { bone: 'rgba(52, 211, 153, 0.95)', dot: '#34d399', ring: 'rgba(5, 150, 105, 0.9)' };
+    }
+
+    function drawPose(landmarks, palette = posePalette(false)) {
+      clearCanvas();
+
+      // 调试开关：关闭"显示关键点"时直接不画
+      if (!chkPose.checked) return;
+      if (!landmarks || landmarks.length === 0) return;
+
+      const rect = stage.getBoundingClientRect();
+
+      // 7.1 连线：两端点都足够可见才画
+      ctx.lineWidth = Math.max(2, rect.width / 280);
+      ctx.strokeStyle = palette.bone;
+      ctx.lineCap = 'round';
+
+      for (const [a, b] of BONES) {
+        const pa = landmarks[a];
+        const pb = landmarks[b];
+        if (!pa || !pb) continue;
+        if ((pa.visibility ?? 1) < MIN_VISIBILITY || (pb.visibility ?? 1) < MIN_VISIBILITY) continue;
+
+        const p1 = toScreen(pa.x, pa.y);
+        const p2 = toScreen(pb.x, pb.y);
+
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.stroke();
+      }
+
+      // 7.2 关键点圆点
+      const r = Math.max(2.5, rect.width / 190);
+      for (const p of landmarks) {
+        if ((p.visibility ?? 1) < MIN_VISIBILITY) continue;
+        const s = toScreen(p.x, p.y);
+
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
+        ctx.fillStyle = palette.dot;
+        ctx.fill();
+
+        ctx.lineWidth = Math.max(1, r / 2.5);
+        ctx.strokeStyle = palette.ring;
+        ctx.stroke();
+      }
+    }
+
+    // =========================================================================
+    // 8. 信息面板更新
+    // =========================================================================
+    function updateInfo(landmarks) {
+      if (!landmarks || landmarks.length === 0) {
+        infoPerson.textContent = '未检测到';
+        infoPerson.className = 'font-medium text-rose-400';
+        infoPoints.textContent = '0 / 33';
+        return;
+      }
+
+      const visible = landmarks.filter((p) => (p.visibility ?? 1) >= MIN_VISIBILITY).length;
+      infoPerson.textContent = '已检测到';
+      infoPerson.className = 'font-medium text-emerald-400';
+      infoPoints.textContent = `${visible} / 33`;
+    }
+
+    // 每秒统计一次推理帧率
+    let fpsLastSecond = 0;
+    let fpsFrameCount = 0;
+
+    function tickFps(now) {
+      fpsFrameCount += 1;
+      if (now - fpsLastSecond >= 1000) {
+        infoFps.textContent = `${fpsFrameCount} fps`;
+        fpsFrameCount = 0;
+        fpsLastSecond = now;
+      }
+    }
+
+    // =========================================================================
+    // 9. 加载 MediaPipe 运行时 + 姿态模型
+    // =========================================================================
+    async function loadModel() {
+      const failures = [];
+
+      for (const source of CDN_SOURCES) {
+        try {
+          // 9.1 动态导入运行时（ESM）
+          const lib = await withTimeout(import(source.lib), 20000, `${source.name} 运行时`);
+
+          // 9.2 解析 wasm 目录
+          const fileset = await withTimeout(
+            lib.FilesetResolver.forVisionTasks(source.wasm),
+            20000,
+            `${source.name} WASM`
+          );
+
+          const commonOptions = {
+            runningMode: 'VIDEO',
+            numPoses: 1,
+            minPoseDetectionConfidence: 0.5,
+            minPosePresenceConfidence: 0.5,
+            minTrackingConfidence: 0.5,
+          };
+
+          // 9.3 依次尝试每个模型地址；每个地址先试 GPU，再回退 CPU
+          for (const modelUrl of MODEL_URLS) {
+            try {
+              const lm = await withTimeout(
+                lib.PoseLandmarker.createFromOptions(fileset, {
+                  ...commonOptions,
+                  baseOptions: { modelAssetPath: modelUrl, delegate: 'GPU' },
+                }),
+                45000,
+                'GPU 模型'
+              );
+              infoDelegate.textContent = 'GPU';
+              return lm;
+            } catch (gpuError) {
+              console.warn(`GPU 初始化失败（${modelUrl}），回退 CPU：`, gpuError);
+            }
+
+            try {
+              const lm = await withTimeout(
+                lib.PoseLandmarker.createFromOptions(fileset, {
+                  ...commonOptions,
+                  baseOptions: { modelAssetPath: modelUrl, delegate: 'CPU' },
+                }),
+                45000,
+                'CPU 模型'
+              );
+              infoDelegate.textContent = 'CPU';
+              return lm;
+            } catch (cpuError) {
+              console.warn(`CPU 初始化失败（${modelUrl}）：`, cpuError);
+              failures.push(`模型 ${modelUrl}：${cpuError?.message || cpuError}`);
+            }
+          }
+        } catch (error) {
+          console.warn(`${source.name} 加载失败：`, error);
+          failures.push(`${source.name}：${error?.message || error}`);
+        }
+      }
+
+      throw new Error(failures.join('；'));
+    }
+
+    async function initModel() {
+      setStatus('模型加载中', 'loading');
+      showMask('正在加载姿态模型…', {
+        hint:
+          location.protocol === 'file:'
+            ? '当前用 file:// 打开，浏览器不允许读取本地模型文件（vendor/ 与 models/）。请运行 node server.mjs，再用 http://localhost:8000 打开本页'
+            : '首次加载需要下载约 5～8MB 的模型与运行时，请保持网络通畅',
+        spinning: true,
+      });
+
+      try {
+        app.landmarker = await loadModel();
+        setStatus('模型就绪', 'ready');
+        showMask('模型已就绪', { hint: '点击"开始摄像头"，授权后即可看到实时骨架' });
+        btnStart.disabled = false;
+      } catch (error) {
+        console.error(error);
+        const message = String(error?.message || error || '');
+        const isTimeout = message.includes('超时');
+
+        setStatus(isTimeout ? '加载超时' : '加载失败', 'error');
+        showMask(isTimeout ? '模型加载超时' : '模型加载失败', {
+          hint:
+            location.protocol === 'file:'
+              ? '用 file:// 打开时浏览器禁止加载本地模型文件。请运行 node server.mjs，改用 http://localhost:8000 访问；' +
+                (message ? `详情：${message}` : '')
+              : isTimeout
+                ? '网络太慢或无法访问 CDN。本地模型已放在 models/ 与 vendor/ 目录，请用 node server.mjs 打开 http://localhost:8000'
+                : '无法下载 MediaPipe 运行时或模型。请确认能访问 cdn.jsdelivr.net 与 storage.googleapis.com；' +
+                  '也可以把模型放到本地 models/pose_landmarker_lite.task 后用 http://localhost 打开' +
+                  (message ? `；详情：${message}` : ''),
+          retry: true,
+        });
+        btnStart.disabled = true;
+      }
+    }
+
+    // =========================================================================
+    // 10. 摄像头：开启 / 关闭 / 错误提示
+    // =========================================================================
+    async function startCamera() {
+      if (!app.landmarker) return;
+
+      btnStart.disabled = true;
+      setStatus('启动中', 'loading');
+      showMask('正在打开摄像头…', { hint: '如弹出授权框，请选择"允许"', spinning: true });
+
+      try {
+        // 10.1 请求前置摄像头；理想分辨率 1280×720，实际以设备能力为准
+        app.stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: {
+            facingMode: 'user',
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
+        });
+
+        video.srcObject = app.stream;
+        await video.play();
+
+        // 10.2 等首帧元数据就绪，避免 videoWidth 为 0 时坐标映射算错
+        if (!video.videoWidth) {
+          await new Promise((resolve) =>
+            video.addEventListener('loadedmetadata', resolve, { once: true })
+          );
+        }
+
+        resizeCanvas();
+        app.running = true;
+        app.lastVideoTime = -1;
+        resetSquat(); // 状态机复位（保留总次数），避免上次中断的动作造成误计数
+        hideMask();
+        setStatus('运行中', 'running');
+        btnStop.disabled = false;
+
+        loop();
+      } catch (error) {
+        handleCameraError(error);
+      }
+    }
+
+    function stopCamera() {
+      app.running = false;
+
+      if (app.rafId) {
+        cancelAnimationFrame(app.rafId);
+        app.rafId = 0;
+      }
+
+      // 释放摄像头硬件
+      if (app.stream) {
+        app.stream.getTracks().forEach((track) => track.stop());
+        app.stream = null;
+      }
+
+      video.srcObject = null;
+      clearCanvas();
+      updateInfo(null);
+      updateAngleReadout(null);
+      resetSquat();
+      renderTips(evaluateTips(null, null));
+      infoFps.textContent = '--';
+      fpsFrameCount = 0;
+      fpsLastSecond = 0;
+
+      btnStop.disabled = true;
+      btnStart.disabled = !app.landmarker;
+      setStatus(app.landmarker ? '已停止' : '未就绪', app.landmarker ? 'ready' : 'idle');
+      showMask('摄像头已停止', { hint: '点击"开始摄像头"重新启动' });
+    }
+
+    /** 把 getUserMedia 的错误翻译成人话 */
+    function handleCameraError(error) {
+      const name = error?.name || '';
+      let title = '摄像头启动失败';
+      let hint = error?.message || '未知错误';
+
+      if (name === 'NotAllowedError' || name === 'SecurityError') {
+        title = '摄像头权限被拒绝';
+        hint = '请点击地址栏的摄像头图标选择"允许"后重试；手机浏览器需要通过 HTTPS 或 localhost 访问才能调用摄像头';
+      } else if (name === 'NotFoundError' || name === 'OverconstrainedError') {
+        title = '未找到可用摄像头';
+        hint = '请确认设备有摄像头且未被其他程序独占，然后重新点击"开始摄像头"';
+      } else if (name === 'NotReadableError' || name === 'AbortError') {
+        title = '摄像头被占用';
+        hint = '请关闭其他正在使用摄像头的应用（如会议软件、录屏工具）后重试';
+      } else if (!window.isSecureContext) {
+        title = '当前环境不允许使用摄像头';
+        hint = '请用 http://localhost 或 HTTPS 打开页面（部分浏览器不支持 file:// 调用摄像头）';
+      }
+
+      console.error(error);
+      setStatus('摄像头失败', 'error');
+      showMask(title, { hint });
+      btnStop.disabled = true;
+      btnStart.disabled = !app.landmarker;
+    }
+
+    // =========================================================================
+    // 11. 主循环：读帧 → 推理 → 绘制
+    // =========================================================================
+    function loop() {
+      if (!app.running) return;
+
+      const now = performance.now();
+
+      // 11.1 帧率控制：限制推理频率（默认 30fps），避免手机端满帧推理导致发烫、掉帧
+      if (now - app.lastInferAt < 1000 / TARGET_FPS) {
+        app.rafId = requestAnimationFrame(loop);
+        return;
+      }
+
+      // 11.2 只有视频帧更新时才推理，避免重复计算同一帧
+      if (video.readyState >= 2 && video.currentTime !== app.lastVideoTime) {
+        app.lastVideoTime = video.currentTime;
+        app.lastInferAt = now;
+
+        try {
+          const result = app.landmarker.detectForVideo(video, now);
+          const landmarks = result?.landmarks?.[0] ?? null;
+          updateInfo(landmarks);
+
+          // 角度：计算 + 平滑；返回的平滑值同时喂给状态机，保证"显示的角度"和"判断用角度"一致
+          const angles = updateAngleReadout(landmarks ? computeAngles(landmarks) : null);
+          updateSquat(angles.knee, now);
+
+          // 动作提示：蹲深不够 / 膝盖前冲 / 背部过弯
+          const tips = evaluateTips(landmarks, angles.knee);
+          renderTips(tips);
+
+          // 骨架配色跟随状态：站立绿 / 下蹲黄 / 有动作问题红
+          drawPose(landmarks, posePalette(tips.length > 0));
+        } catch (error) {
+          console.warn('推理异常：', error);
+        }
+
+        tickFps(now);
+      }
+
+      app.rafId = requestAnimationFrame(loop);
+    }
+
+    // =========================================================================
+    // 12. 事件绑定
+    // =========================================================================
+    btnStart.addEventListener('click', startCamera);
+    btnStop.addEventListener('click', stopCamera);
+
+    // 重置计数：次数清零 + 状态机复位 + 提示清空
+    btnReset.addEventListener('click', () => {
+      squat.count = 0;
+      resetSquat();
+      renderTips(evaluateTips(null, null));
+    });
+
+    // 模型加载失败时点"重新加载"
+    maskRetry.addEventListener('click', () => location.reload());
+
+    // —— 调试开关：显示 / 隐藏关键点、角度 ——
+    chkPose.addEventListener('change', () => {
+      if (!chkPose.checked) clearCanvas(); // 立即擦掉画面上的骨架
+    });
+
+    chkAngles.addEventListener('change', () => {
+      angleCard.classList.toggle('hidden', !chkAngles.checked);
+    });
+
+    // —— 深浅色切换（记住上次选择）——
+    const THEME_KEY = 'squat-theme';
+
+    function applyTheme(theme) {
+      document.documentElement.dataset.theme = theme;
+      btnTheme.textContent = theme === 'light' ? '☀' : '☾';
+      btnTheme.setAttribute('aria-label', theme === 'light' ? '切换到深色' : '切换到浅色');
+      try {
+        localStorage.setItem(THEME_KEY, theme);
+      } catch (error) {
+        // 隐私模式下 localStorage 可能不可用，忽略即可
+      }
+    }
+
+    btnTheme.addEventListener('click', () => {
+      applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light');
+    });
+
+    // 初始化主题：默认深色，有记录则沿用
+    let initialTheme = 'dark';
+    try {
+      initialTheme = localStorage.getItem(THEME_KEY) || 'dark';
+    } catch (error) {
+      initialTheme = 'dark';
+    }
+    applyTheme(initialTheme);
+
+    // 页面切到后台时暂停推理，省电
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        if (app.rafId) {
+          cancelAnimationFrame(app.rafId);
+          app.rafId = 0;
+        }
+      } else if (app.running && !app.rafId) {
+        app.lastVideoTime = -1;
+        loop();
+      }
+    });
+
+    // 页面卸载时释放摄像头
+    window.addEventListener('pagehide', stopCamera);
+
+    // =========================================================================
+    // 13. 关节角度：三点夹角计算 + 平滑显示
+    // =========================================================================
+
+    // 参与计算的关节组合（BlazePose 索引顺序：起点-顶点-终点）
+    const ANGLE_JOINTS = {
+      knee: [
+        [23, 25, 27], // 左腿：髋 - 膝 - 踝
+        [24, 26, 28], // 右腿：髋 - 膝 - 踝
+      ],
+      hip: [
+        [11, 23, 25], // 左侧：肩 - 髋 - 膝
+        [12, 24, 26], // 右侧：肩 - 髋 - 膝
+      ],
+    };
+
+    // 平滑后的角度值（null 表示暂无有效数据）
+    const smoothedAngles = { knee: null, hip: null };
+
+    /**
+     * 通用函数：计算三点夹角（b 为顶点），返回 0~180 度
+     *
+     * 用向量点乘 + acos 实现，对平移、缩放、镜像都不敏感
+     * （镜像只是整体翻转，夹角大小不变，所以画布镜像不影响结果）
+     *
+     * @param {{x:number, y:number}} a 端点
+     * @param {{x:number, y:number}} b 顶点（夹角所在的关节）
+     * @param {{x:number, y:number}} c 端点
+     * @returns {number} 角度（度）；两点重合等原因无法计算时返回 NaN
+     */
+    function angleAt(a, b, c) {
+      // 以顶点 b 为原点，得到两条向量
+      const v1x = a.x - b.x;
+      const v1y = a.y - b.y;
+      const v2x = c.x - b.x;
+      const v2y = c.y - b.y;
+
+      const m1 = Math.hypot(v1x, v1y);
+      const m2 = Math.hypot(v2x, v2y);
+      if (!m1 || !m2) return NaN;
+
+      // 夹紧到 [-1, 1]，避免浮点误差让 acos 返回 NaN
+      const cos = (v1x * v2x + v1y * v2y) / (m1 * m2);
+      return (Math.acos(Math.min(1, Math.max(-1, cos))) * 180) / Math.PI;
+    }
+
+    /**
+     * 从 MediaPipe 关键点计算膝 / 髋角度
+     *
+     * 坐标处理：MediaPipe 输出的是 0~1 归一化坐标，
+     * 直接算角度会因画面宽高比被横向拉伸而失真，
+     * 所以先用 toScreen() 转成画布像素坐标，再算夹角。
+     *
+     * 左右两侧都可见时取平均；只看到一侧就用那一侧；
+     * 三个点中有可见度低于 MIN_VISIBILITY 的，这一侧直接跳过。
+     *
+     * @param {Array} landmarks 33 个归一化关键点
+     * @returns {{knee: number|null, hip: number|null}}
+     */
+    function computeAngles(landmarks) {
+      const result = { knee: null, hip: null };
+      if (!landmarks || landmarks.length < 33) return result;
+
+      for (const key of Object.keys(ANGLE_JOINTS)) {
+        let sum = 0;
+        let count = 0;
+
+        for (const [ia, ib, ic] of ANGLE_JOINTS[key]) {
+          const pa = landmarks[ia];
+          const pb = landmarks[ib];
+          const pc = landmarks[ic];
+          if (!pa || !pb || !pc) continue;
+
+          const minVis = Math.min(pa.visibility ?? 1, pb.visibility ?? 1, pc.visibility ?? 1);
+          if (minVis < MIN_VISIBILITY) continue;
+
+          // 归一化坐标 → 画布像素坐标
+          const A = toScreen(pa.x, pa.y);
+          const B = toScreen(pb.x, pb.y);
+          const C = toScreen(pc.x, pc.y);
+
+          const angle = angleAt(A, B, C);
+          if (!Number.isFinite(angle)) continue;
+
+          sum += angle;
+          count += 1;
+        }
+
+        result[key] = count ? sum / count : null;
+      }
+
+      return result;
+    }
+
+    // 每个关节最近若干帧的原始角度，用于中值滤波
+    const angleHistory = { knee: [], hip: [] };
+
+    /**
+     * 两级滤波：
+     * 1) 中值滤波：取最近 SMOOTH_WINDOW 帧的中位数，直接干掉单帧跳变（关键点抖动）
+     * 2) 指数平滑：在上一帧结果与新中位数之间插值，让数字变化更顺滑
+     */
+    function smoothAngle(key, next) {
+      const prev = smoothedAngles[key];
+      if (next == null) return prev; // 本帧算不出角度时沿用上一次，避免数字跳成 "--"
+
+      const history = angleHistory[key];
+      history.push(next);
+      if (history.length > SMOOTH_WINDOW) history.shift();
+
+      const sorted = [...history].sort((a, b) => a - b);
+      const median = sorted[Math.floor(sorted.length / 2)];
+
+      const value = prev == null ? median : prev + SMOOTH_ALPHA * (median - prev);
+      smoothedAngles[key] = value;
+      return value;
+    }
+
+    /**
+     * 计算并刷新页面上的角度显示
+     * @param {{knee:number|null, hip:number|null}|null} raw 本帧的原始角度；
+     *        传 null 表示画面里没有人体：清空平滑状态并显示 "--°"
+     * @returns {{knee:number|null, hip:number|null}} 平滑后的角度，供状态机使用
+     */
+    function updateAngleReadout(raw) {
+      if (!raw) {
+        smoothedAngles.knee = null;
+        smoothedAngles.hip = null;
+        angleHistory.knee.length = 0;
+        angleHistory.hip.length = 0;
+        kneeAngleEl.textContent = '--°';
+        hipAngleEl.textContent = '--°';
+        return { knee: null, hip: null };
+      }
+
+      smoothAngle('knee', raw.knee);
+      smoothAngle('hip', raw.hip);
+
+      kneeAngleEl.textContent =
+        smoothedAngles.knee == null ? '--°' : `${Math.round(smoothedAngles.knee)}°`;
+      hipAngleEl.textContent =
+        smoothedAngles.hip == null ? '--°' : `${Math.round(smoothedAngles.hip)}°`;
+
+      return { knee: smoothedAngles.knee, hip: smoothedAngles.hip };
+    }
+
+    // =========================================================================
+    // 14. 深蹲状态机 + 计数
+    //     流转：standing → squatting → rising → standing
+    //     只有"站立 → 下蹲 → 起身回到站立"的完整周期才 +1
+    // =========================================================================
+
+    // 状态文字与徽标配色
+    const SQUAT_STATE_TEXT = { standing: '站立', squatting: '下蹲中', rising: '起身中' };
+    const SQUAT_STATE_STYLE = {
+      standing: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300',
+      squatting: 'border-amber-500/40 bg-amber-500/10 text-amber-300',
+      rising: 'border-sky-500/40 bg-sky-500/10 text-sky-300',
+    };
+
+    // 状态机运行时数据
+    const squat = {
+      state: 'standing', // 当前状态：standing | squatting | rising
+      count: 0, // 总深蹲次数
+      candidate: null, // 待确认的目标状态
+      hits: 0, // 候选状态连续命中的帧数
+      squatEnterAt: 0, // 进入下蹲状态的时间戳（用于最短动作时长判定）
+    };
+
+    /**
+     * 推进状态机
+     * @param {number|null} knee 平滑后的膝盖角度（度）
+     * @param {number} now 当前时间戳（毫秒）
+     */
+    function updateSquat(knee, now) {
+      // 1) 本帧没有有效角度：清空候选，避免"隔帧累计"触发误切
+      if (knee == null || !Number.isFinite(knee)) {
+        squat.candidate = null;
+        squat.hits = 0;
+        return;
+      }
+
+      // 2) 按当前状态推导期望的下一状态
+      let next = null;
+
+      if (squat.state === 'standing') {
+        if (knee <= SQUAT_ANGLE) next = 'squatting';
+      } else if (squat.state === 'squatting') {
+        if (knee >= RISING_ANGLE) next = 'rising'; // 回升越过滞回线，才进入起身阶段
+      } else if (squat.state === 'rising') {
+        if (knee <= SQUAT_ANGLE) next = 'squatting'; // 又蹲回去：本次不算数
+        else if (knee >= STAND_ANGLE) next = 'standing'; // 完全站直：完成一个周期
+      }
+
+      // 3) 连续 N 帧确认：角度短时间波动不会触发状态切换
+      if (!next) {
+        squat.candidate = null;
+        squat.hits = 0;
+        return;
+      }
+
+      if (squat.candidate === next) {
+        squat.hits += 1;
+      } else {
+        squat.candidate = next;
+        squat.hits = 1;
+      }
+
+      if (squat.hits < CONFIRM_FRAMES) return;
+
+      // 4) 确认后提交切换
+      const prev = squat.state;
+      squat.state = next;
+      squat.candidate = null;
+      squat.hits = 0;
+
+      if (next === 'squatting') {
+        squat.squatEnterAt = now; // 记录到达底部的时间
+      } else if (next === 'standing' && prev === 'rising') {
+        // rising 只能由 squatting 进入，所以这里天然满足完整周期；
+        // 再加最短时长限制，过快的抖动不计入
+        if (now - squat.squatEnterAt >= MIN_REP_MS) squat.count += 1;
+      }
+
+      renderSquat();
+    }
+
+    /** 刷新次数与状态显示 */
+    function renderSquat() {
+      countEl.textContent = String(squat.count);
+      phaseEl.textContent = SQUAT_STATE_TEXT[squat.state];
+      phaseEl.className =
+        'whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold ' +
+        SQUAT_STATE_STYLE[squat.state];
+    }
+
+    /** 复位状态机（默认保留总次数） */
+    function resetSquat() {
+      squat.state = 'standing';
+      squat.candidate = null;
+      squat.hits = 0;
+      squat.squatEnterAt = 0;
+      renderSquat();
+    }
+
+    // =========================================================================
+    // 15. 动作评估提示（健身参考级别，不做医疗级判断）
+    //     1) 蹲深不够：下探的最低膝角仍 > DEEP_ANGLE
+    //     2) 膝盖前冲：膝盖水平位置越过脚尖一定比例
+    //     3) 背部过弯：肩髋连线偏离竖直方向过多
+    // =========================================================================
+
+    // 提示文案与配色（一种问题一种颜色）
+    const TIPS = {
+      deep: {
+        text: '蹲深不够，再往下蹲一点',
+        style: 'border-amber-500/40 bg-amber-500/10 text-amber-300',
+      },
+      knee: {
+        text: '注意膝盖不要超过脚尖',
+        style: 'border-rose-500/40 bg-rose-500/10 text-rose-300',
+      },
+      back: {
+        text: '背部过弯，注意挺直上身',
+        style: 'border-orange-500/40 bg-orange-500/10 text-orange-300',
+      },
+    };
+
+    // 本轮最低膝角：从站直开始记录，站直后重置
+    let lowestKnee = 180;
+
+    // 每条提示的连续命中帧数（用于防闪烁）
+    const tipHits = { deep: 0, knee: 0, back: 0 };
+
+    // 上一次渲染的提示组合，避免每帧重建 DOM
+    let lastTipsKey = '';
+
+    /**
+     * 膝盖前冲检测：比较膝盖与脚尖的水平位置
+     * 返回 (膝盖越过脚尖的距离) / 脚长；>0 表示膝盖已超过脚尖
+     */
+    function kneeForwardRatio(landmarks) {
+      let maxRatio = 0;
+
+      // [髋, 膝, 踝, 脚尖] 左右两侧
+      const sides = [
+        [23, 25, 27, 31],
+        [24, 26, 28, 32],
+      ];
+
+      for (const [hi, ki, ai, ti] of sides) {
+        const lHip = landmarks[hi];
+        const lKnee = landmarks[ki];
+        const lAnkle = landmarks[ai];
+        const lToe = landmarks[ti];
+        if (!lHip || !lKnee || !lAnkle || !lToe) continue;
+
+        const minVis = Math.min(
+          lHip.visibility ?? 1,
+          lKnee.visibility ?? 1,
+          lAnkle.visibility ?? 1,
+          lToe.visibility ?? 1
+        );
+        if (minVis < MIN_VISIBILITY) continue;
+
+        // 统一到画布像素坐标
+        const K = toScreen(lKnee.x, lKnee.y);
+        const A = toScreen(lAnkle.x, lAnkle.y);
+        const T = toScreen(lToe.x, lToe.y);
+
+        // 脚尖方向（画面镜像后左右脚朝向不同，用脚尖-脚踝的符号判断）
+        const dir = Math.sign(T.x - A.x) || 1;
+
+        const footLen = Math.hypot(T.x - A.x, T.y - A.y) || 1; // 脚长，用于归一化
+        const overToe = (K.x - T.x) * dir; // >0：膝盖在脚尖前方
+
+        maxRatio = Math.max(maxRatio, overToe / footLen);
+      }
+
+      return maxRatio;
+    }
+
+    /**
+     * 躯干前倾角度：肩中点 → 髋中点的连线，与竖直方向的夹角（度）
+     * 返回 null 表示关键点不足，无法判断
+     */
+    function torsoLeanAngle(landmarks) {
+      const sL = landmarks[11];
+      const sR = landmarks[12];
+      const hL = landmarks[23];
+      const hR = landmarks[24];
+      if (!sL || !sR || !hL || !hR) return null;
+
+      const minVis = Math.min(
+        sL.visibility ?? 1,
+        sR.visibility ?? 1,
+        hL.visibility ?? 1,
+        hR.visibility ?? 1
+      );
+      if (minVis < MIN_VISIBILITY) return null;
+
+      const S = toScreen((sL.x + sR.x) / 2, (sL.y + sR.y) / 2); // 肩中点
+      const H = toScreen((hL.x + hR.x) / 2, (hL.y + hR.y) / 2); // 髋中点
+
+      const dx = S.x - H.x; // 水平偏移
+      const dy = H.y - S.y; // 竖直高度（肩在髋上方为正）
+      if (dy <= 0) return null;
+
+      return (Math.atan2(Math.abs(dx), dy) * 180) / Math.PI;
+    }
+
+    /** 条件持续成立才 +1，否则清零（防抖） */
+    function bumpTip(key, condition) {
+      tipHits[key] = condition ? tipHits[key] + 1 : 0;
+    }
+
+    /**
+     * 每帧评估，返回当前应显示的提示 key 数组
+     * @param {Array|null} landmarks 33 个归一化关键点
+     * @param {number|null} knee 平滑后的膝角
+     */
+    function evaluateTips(landmarks, knee) {
+      // 没有人或没有有效角度：清空状态
+      if (!landmarks || knee == null) {
+        lowestKnee = 180;
+        tipHits.deep = 0;
+        tipHits.knee = 0;
+        tipHits.back = 0;
+        return [];
+      }
+
+      // 记录本轮最低膝角：一旦站直就重新开始记录
+      if (knee >= STAND_ANGLE) lowestKnee = knee;
+      else lowestKnee = Math.min(lowestKnee, knee);
+
+      // 是否正在起身（角度已从最低点回升）
+      const ascending = knee > lowestKnee + 5;
+
+      // 1) 蹲深不够：已经明显下蹲过（<130°）但最低点没到 100°，且开始起身
+      const deepBad = ascending && lowestKnee > DEEP_ANGLE && lowestKnee < DESCENT_ANGLE;
+
+      // 2) 膝盖前冲：下蹲过程中膝盖越过脚尖一定比例
+      const kneeBad = knee < STAND_ANGLE && kneeForwardRatio(landmarks) > KNEE_FORWARD_RATIO;
+
+      // 3) 背部过弯：肩髋连线偏离竖直方向过多
+      const lean = torsoLeanAngle(landmarks);
+      const backBad = lean != null && lean > TORSO_LEAN_ANGLE;
+
+      // 连续多帧确认，避免数字抖动导致提示闪烁
+      bumpTip('deep', deepBad);
+      bumpTip('knee', kneeBad);
+      bumpTip('back', backBad);
+
+      const active = [];
+      if (tipHits.deep >= CONFIRM_FRAMES) active.push('deep');
+      if (tipHits.knee >= CONFIRM_FRAMES) active.push('knee');
+      if (tipHits.back >= CONFIRM_FRAMES) active.push('back');
+      return active;
+    }
+
+    /** 渲染提示列表（内容不变则跳过 DOM 操作） */
+    function renderTips(activeKeys) {
+      const key = activeKeys.join('|');
+      if (key === lastTipsKey) return;
+      lastTipsKey = key;
+
+      if (activeKeys.length === 0) {
+        tipsEl.innerHTML =
+          '<p class="rounded-lg border border-slate-700/60 bg-slate-800/40 px-3 py-2 text-xs text-slate-400">暂无提示</p>';
+        return;
+      }
+
+      tipsEl.innerHTML = activeKeys
+        .map(
+          (k) =>
+            `<p class="rounded-lg border px-3 py-2 text-xs font-medium ${TIPS[k].style}">${TIPS[k].text}</p>`
+        )
+        .join('');
+    }
+
+    // =========================================================================
+    // 16. 启动：先加载模型，成功后才能点"开始摄像头"
+    // =========================================================================
+    btnStart.disabled = true;
+    initModel();
+  </script>
+</body>
+</html>
