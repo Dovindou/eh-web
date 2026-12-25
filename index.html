@@ -1,0 +1,1923 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="h-full" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>深蹲计数 · MediaPipe Pose</title>
+
+  <!-- Tailwind CSS（Play CDN 版：无需构建，浏览器直接生效） -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <style>
+    html,
+    body {
+      height: 100%;
+    }
+
+    body {
+      -webkit-tap-highlight-color: transparent;
+      font-family: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, -apple-system,
+        "Segoe UI", sans-serif;
+    }
+
+    /* 视频舞台比例：手机竖屏用 4:3，桌面（≥1024px）用 16:10，避免画面过扁 */
+    .stage {
+      aspect-ratio: 4 / 3;
+    }
+
+    @media (min-width: 1024px) {
+      .stage {
+        aspect-ratio: 16 / 10;
+      }
+    }
+
+    /* 前置摄像头镜像显示，更符合"照镜子"的直觉 */
+    .mirrored {
+      transform: scaleX(-1);
+    }
+
+    /* 加载动画 */
+    .spinner {
+      animation: spin 0.9s linear infinite;
+    }
+
+    @keyframes spin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+
+    /* 手机竖屏：舞台改为 3:4，配合居中布局，人像更饱满 */
+    @media (max-width: 640px) {
+      .stage {
+        aspect-ratio: 3 / 4;
+      }
+    }
+
+    /* ---------- 浅色主题：覆盖用到的深色工具类 ---------- */
+    html[data-theme="light"] body {
+      background-color: #f1f5f9;
+      color: #0f172a;
+    }
+
+    html[data-theme="light"] .bg-slate-950 { background-color: #f1f5f9 !important; }
+    html[data-theme="light"] .bg-slate-950\/85 { background-color: rgba(241, 245, 249, 0.92) !important; }
+    html[data-theme="light"] .bg-slate-900 { background-color: #ffffff !important; }
+    html[data-theme="light"] .bg-slate-900\/80 { background-color: rgba(255, 255, 255, 0.85) !important; }
+    html[data-theme="light"] .bg-slate-900\/60 { background-color: #ffffff !important; }
+    html[data-theme="light"] .bg-slate-800\/40 { background-color: #f8fafc !important; }
+    html[data-theme="light"] .bg-slate-700\/30 { background-color: #f1f5f9 !important; }
+    html[data-theme="light"] .bg-slate-700 { background-color: #e2e8f0 !important; }
+
+    html[data-theme="light"] .border-slate-800 { border-color: #e2e8f0 !important; }
+    html[data-theme="light"] .border-slate-700 { border-color: #cbd5e1 !important; }
+    html[data-theme="light"] .border-slate-600 { border-color: #94a3b8 !important; }
+
+    html[data-theme="light"] .text-slate-100 { color: #0f172a !important; }
+    html[data-theme="light"] .text-slate-200 { color: #1e293b !important; }
+    html[data-theme="light"] .text-slate-300 { color: #334155 !important; }
+    html[data-theme="light"] .text-slate-400 { color: #64748b !important; }
+    html[data-theme="light"] .text-slate-500 { color: #64748b !important; }
+    html[data-theme="light"] .text-sky-300 { color: #0284c7 !important; }
+    html[data-theme="light"] .text-emerald-300 { color: #047857 !important; }
+    html[data-theme="light"] .text-emerald-400 { color: #059669 !important; }
+    html[data-theme="light"] .text-amber-300 { color: #b45309 !important; }
+    html[data-theme="light"] .text-rose-300 { color: #be123c !important; }
+    html[data-theme="light"] .text-rose-400 { color: #e11d48 !important; }
+    html[data-theme="light"] .text-orange-300 { color: #c2410c !important; }
+  </style>
+</head>
+
+<body class="h-full bg-slate-950 text-slate-100 antialiased">
+  <div class="mx-auto flex min-h-full w-full max-w-6xl flex-col gap-5 px-4 py-5 sm:px-6 lg:py-8">
+    <!-- ===================== 顶部标题栏 ===================== -->
+    <header class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 class="text-xl font-semibold tracking-tight sm:text-2xl">深蹲计数 · MediaPipe Pose</h1>
+        <p class="mt-1 text-xs text-slate-400 sm:text-sm">
+          第四版：实时骨架 + 膝/髋角度 + 深蹲计数 + 动作提示
+        </p>
+      </div>
+
+      <!-- 状态胶囊 + 主题切换 -->
+      <div class="flex items-center gap-2">
+        <span
+          id="status"
+          class="inline-flex items-center gap-2 rounded-full border border-slate-700 bg-slate-900/80 px-3 py-1.5 text-xs font-medium text-slate-300"
+        >
+          <span id="statusDot" class="h-2 w-2 rounded-full bg-slate-500"></span>
+          <span id="statusText">未启动</span>
+        </span>
+        <button
+          id="btnTheme"
+          type="button"
+          aria-label="切换深浅色"
+          class="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-700 bg-slate-900/80 text-sm text-slate-300 transition hover:border-slate-500"
+        >
+          ☾
+        </button>
+      </div>
+    </header>
+
+    <!-- ===================== 主体：左侧画面 / 右侧信息 ===================== -->
+    <main class="grid flex-1 grid-cols-1 gap-5 lg:grid-cols-3">
+      <!-- 左：视频 + 画布叠加 -->
+      <section class="mx-auto w-full max-w-xl lg:col-span-2 lg:max-w-none">
+        <div
+          id="stage"
+          class="stage relative w-full overflow-hidden rounded-2xl border border-slate-800 bg-black shadow-2xl shadow-black/40"
+        >
+          <!-- 摄像头画面：object-cover 铺满舞台，镜像显示 -->
+          <video
+            id="video"
+            class="mirrored absolute inset-0 h-full w-full object-cover"
+            playsinline
+            muted
+            autoplay
+          ></video>
+
+          <!-- 关键点画布：与视频完全重叠，同样镜像，保证坐标一致 -->
+          <canvas id="overlay" class="mirrored pointer-events-none absolute inset-0 h-full w-full"></canvas>
+
+          <!-- 视频内 HUD：与导出视频中的计数信息保持一致 -->
+          <div
+            id="videoHud"
+            class="pointer-events-none absolute left-3 top-3 rounded-xl bg-black/65 px-3 py-2 text-white shadow-lg backdrop-blur-sm"
+          >
+            <div class="text-lg font-bold leading-none text-sky-300 sm:text-xl">
+              深蹲 <span id="hudCount" class="tabular-nums">0</span> 次
+            </div>
+            <div class="mt-2 text-xs font-medium tabular-nums sm:text-sm">
+              膝角 <span id="hudKnee">--°</span>
+              <span class="mx-1 text-white/40">|</span>
+              髋角 <span id="hudHip">--°</span>
+            </div>
+            <div id="hudPhase" class="mt-1 text-[11px] text-emerald-300 sm:text-xs">站立</div>
+          </div>
+
+          <!-- 遮罩层：加载中 / 未启动 / 摄像头失败 / 运行时错误 -->
+          <div
+            id="mask"
+            class="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-slate-950/85 px-6 text-center backdrop-blur-sm"
+          >
+            <!-- 加载圈：加载时旋转，就绪后隐藏 -->
+            <div
+              id="maskSpinner"
+              class="spinner h-9 w-9 rounded-full border-[3px] border-slate-600 border-t-sky-400"
+            ></div>
+            <p id="maskTitle" class="text-base font-medium text-slate-100">正在加载姿态模型…</p>
+            <p id="maskHint" class="max-w-sm text-xs leading-relaxed text-slate-400">
+              首次需下载约 20MB 的模型与运行时，手机请连 WiFi 并耐心等待；加载过一次后会有缓存
+            </p>
+            <!-- 加载失败时显示，点击重试 -->
+            <button
+              id="maskRetry"
+              type="button"
+              class="hidden rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-white transition hover:bg-sky-400"
+            >
+              重新加载
+            </button>
+          </div>
+        </div>
+
+        <!-- 控制按钮 -->
+        <div class="mt-4 flex flex-wrap gap-3">
+          <button
+            id="btnStart"
+            type="button"
+            class="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-sky-500 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-sky-500/25 transition hover:bg-sky-400 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400 disabled:shadow-none sm:flex-none"
+          >
+            开始摄像头
+          </button>
+          <button
+            id="btnImport"
+            type="button"
+            class="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-sky-500/50 bg-sky-500/10 px-5 py-3 text-sm font-semibold text-sky-300 transition hover:bg-sky-500/20 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none"
+          >
+            导入视频
+          </button>
+          <input id="videoFile" type="file" accept="video/*,.mp4,.webm,.mov" class="hidden" />
+          <button
+            id="btnStop"
+            type="button"
+            class="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-5 py-3 text-sm font-semibold text-slate-200 transition hover:border-slate-500 hover:bg-slate-800 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none"
+            disabled
+          >
+            停止识别
+          </button>
+          <button
+            id="btnReset"
+            type="button"
+            class="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-5 py-3 text-sm font-semibold text-slate-200 transition hover:border-slate-500 hover:bg-slate-800 active:scale-[0.98] sm:flex-none"
+          >
+            重置计数
+          </button>
+          <button
+            id="btnExport"
+            type="button"
+            title="识别完成后下载带骨架、角度和计数、可拖动进度的 MP4 视频"
+            class="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-emerald-500/50 bg-emerald-500/10 px-5 py-3 text-sm font-semibold text-emerald-300 transition hover:bg-emerald-500/20 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none"
+            disabled
+          >
+            导出计数视频
+          </button>
+        </div>
+
+        <div class="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-400">
+          <label for="playbackRate" class="font-medium text-slate-300">视频倍速</label>
+          <select
+            id="playbackRate"
+            class="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-sky-300 outline-none transition focus:border-sky-500 disabled:cursor-not-allowed disabled:opacity-40"
+            disabled
+          >
+            <option value="0.5">0.5×</option>
+            <option value="0.75">0.75×</option>
+            <option value="1" selected>1×（正常）</option>
+            <option value="1.25">1.25×</option>
+            <option value="1.5">1.5×</option>
+            <option value="2">2×</option>
+            <option value="3">3×</option>
+            <option value="4">4×</option>
+          </select>
+          <span>导入视频后可在识别过程中调整，导出视频同步使用该倍速</span>
+        </div>
+
+        <!-- 使用说明 -->
+        <p class="mt-3 rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-3 text-xs leading-relaxed text-slate-400">
+          <span class="mr-1 font-semibold text-sky-400">使用说明</span>
+          摄像头或导入视频都可以计数。使用时请让全身入镜（头顶到脚踝都要在画面内），保持光线充足、背景简洁；视频推荐 H.264 编码的 MP4 或 WebM，文件仅在本地处理，加速播放最高支持 4×。导入视频识别结束后，可导出带骨架、角度和计数、支持拖动进度的 MP4 视频（不含声音；旧浏览器可能回退为 WebM）。
+        </p>
+      </section>
+
+      <!-- 右：运行信息 -->
+      <aside class="flex flex-col gap-4">
+        <!-- 深蹲计数：总次数 / 当前状态 -->
+        <div class="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <p class="text-xs text-slate-400">深蹲次数</p>
+              <p id="countEl" class="mt-1 text-4xl font-bold leading-none tabular-nums text-sky-300">0</p>
+            </div>
+            <span
+              id="phaseEl"
+              class="whitespace-nowrap rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-300"
+              >站立</span
+            >
+          </div>
+
+          <p class="mt-3 border-t border-slate-800 pt-3 text-[11px] leading-relaxed text-slate-500">
+            首次显示“下蹲过渡”立即计 1 次；站起后才能开始下一次，同一下蹲过程不会重复计数
+          </p>
+        </div>
+
+        <!-- 关节角度：实时数值（已做平滑） -->
+        <div id="angleCard" class="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+          <h2 class="text-sm font-semibold text-slate-300">关节角度</h2>
+
+          <dl class="mt-4 space-y-3 text-sm">
+            <div class="flex items-center justify-between gap-3">
+              <dt class="text-slate-400">膝盖（髋-膝-踝）</dt>
+              <dd id="kneeAngleEl" class="text-lg font-semibold tabular-nums text-sky-300">--°</dd>
+            </div>
+            <div class="flex items-center justify-between gap-3">
+              <dt class="text-slate-400">髋部（肩-髋-膝）</dt>
+              <dd id="hipAngleEl" class="text-lg font-semibold tabular-nums text-sky-300">--°</dd>
+            </div>
+          </dl>
+
+          <p class="mt-3 border-t border-slate-800 pt-3 text-[11px] leading-relaxed text-slate-500">
+            腿伸直时膝盖角度接近 180°，蹲到底约 70~90°
+          </p>
+        </div>
+
+        <!-- 动作提示：不同问题用不同颜色 -->
+        <div class="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+          <h2 class="text-sm font-semibold text-slate-300">动作提示</h2>
+          <div id="tipsEl" class="mt-3">
+            <p class="rounded-lg border border-slate-700/60 bg-slate-800/40 px-3 py-2 text-xs text-slate-400">
+              暂无提示
+            </p>
+          </div>
+        </div>
+
+        <!-- 检测状态 -->
+        <div class="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+          <h2 class="text-sm font-semibold text-slate-300">检测状态</h2>
+
+          <dl class="mt-4 space-y-3 text-sm">
+            <div class="flex items-center justify-between">
+              <dt class="text-slate-400">人体</dt>
+              <dd id="infoPerson" class="font-medium text-slate-200">未检测到</dd>
+            </div>
+            <div class="flex items-center justify-between">
+              <dt class="text-slate-400">可见关键点</dt>
+              <dd id="infoPoints" class="font-medium tabular-nums text-slate-200">0 / 33</dd>
+            </div>
+            <div class="flex items-center justify-between">
+              <dt class="text-slate-400">推理帧率</dt>
+              <dd id="infoFps" class="font-medium tabular-nums text-slate-200">--</dd>
+            </div>
+            <div class="flex items-center justify-between">
+              <dt class="text-slate-400">计算后端</dt>
+              <dd id="infoDelegate" class="font-medium text-slate-200">--</dd>
+            </div>
+          </dl>
+        </div>
+
+        <!-- 拍摄建议 -->
+        <div class="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+          <h2 class="text-sm font-semibold text-slate-300">拍摄建议</h2>
+          <ul class="mt-3 space-y-2 text-xs leading-relaxed text-slate-400">
+            <li>· 全身入镜：头顶与脚踝都要在画面内</li>
+            <li>· 侧身或 45° 站位，膝盖弯曲更容易被识别</li>
+            <li>· 光线充足，背景尽量干净</li>
+            <li>· 与镜头保持 2～3 米距离</li>
+          </ul>
+        </div>
+
+        <!-- 调试面板：显示 / 隐藏关键点与角度 -->
+        <div class="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+          <h2 class="text-sm font-semibold text-slate-300">调试</h2>
+          <div class="mt-3 flex flex-col gap-2.5 text-sm">
+            <label class="flex cursor-pointer items-center gap-2 text-slate-400">
+              <input id="chkPose" type="checkbox" checked class="h-4 w-4 accent-sky-500" />
+              显示关键点与骨架
+            </label>
+            <label class="flex cursor-pointer items-center gap-2 text-slate-400">
+              <input id="chkAngles" type="checkbox" checked class="h-4 w-4 accent-sky-500" />
+              显示关节角度
+            </label>
+          </div>
+          <pre id="debugState" class="mt-3 overflow-x-auto whitespace-pre-wrap break-all rounded-lg border border-slate-800 bg-slate-950/60 p-3 font-mono text-[11px] leading-relaxed text-slate-400">状态: standing
+跟踪: 等待输入
+趋势: --
+滑动窗口: []</pre>
+        </div>
+      </aside>
+    </main>
+
+    <footer class="pb-2 text-center text-[11px] text-slate-500">
+      纯前端运行 · 视频不会离开你的设备 · 提示仅作健身参考
+    </footer>
+  </div>
+
+  <script type="module">
+    // =========================================================================
+    // 1. 配置区：所有可调参数集中在这里
+    //    （不同身高的人主要调 STAND_ANGLE / SQUAT_ANGLE，详见文末调参说明）
+    // =========================================================================
+
+    // —— 深蹲计数阈值（膝盖角度，单位：度）——
+    const STAND_ANGLE = 140; // 站直复位线：站起后才允许下一次深蹲计数
+    const DESCEND_START_ANGLE = 130; // 下蹲过渡：首次显示该状态立即计 1 次
+    const SQUAT_ANGLE = 90; // 深蹲位：仅用于动作状态判断，不再等待该角度计数
+    const RISING_ANGLE = 105; // 起立过渡：从深蹲位回升到该值且窗口趋势向上
+
+    // —— 滤波与防抖 ——
+    const SMOOTH_ALPHA = 0.25; // 指数平滑系数（0~1）：越小越稳、越大越跟手
+    const SMOOTH_WINDOW = 3; // 中值滤波窗口（帧）：先取最近 N 帧中位数，再进 EMA
+    const TREND_WINDOW = 5; // 滑动窗口最大长度（帧）
+    const TREND_FRAMES = 4; // 连续 N 帧趋势一致才允许状态切换（高倍速自动减少）
+    const TREND_MIN_DELTA = 6; // 窗口首尾膝角至少变化多少度才算有趋势
+    const TREND_NOISE = 1.5; // 单帧角度变化小于该值视为噪声
+    const CONFIRM_FRAMES = 3; // 动作提示连续多少帧满足条件才显示
+
+    // —— 跟踪置信度 ——
+    const TRACK_CONFIDENCE = 0.55; // 可见侧髋/膝/踝平均置信度下限
+    const TRACK_LOST_FRAMES = 3; // 连续低置信度多少帧后显示"丢失跟踪"
+    const TRACK_RESET_MS = 1200; // 丢失超过该时长则放弃未完成动作，不计数
+
+    // —— 性能 ——
+    const TARGET_FPS = 30; // 推理帧率上限（手机端可降到 20，降低发热）
+    const MAX_VIDEO_RATE = 4; // 导入视频最高识别倍速；超过会自动降回，避免采样帧不足
+
+    // —— 动作评估阈值（健身参考级别，非医疗级）——
+    const DEEP_ANGLE = 100; // 下蹲最低膝角应 ≤ 该值，否则提示"蹲深不够"
+    const DESCENT_ANGLE = 130; // 膝角低于该值视为"已明显下蹲"，用于深度判定
+    const KNEE_FORWARD_RATIO = 0.15; // 膝盖越过脚尖的距离 / 脚长，超过即提示膝盖前冲
+    const TORSO_LEAN_ANGLE = 45; // 肩髋连线与竖直方向的夹角上限（度）
+
+    // —— 关键点可见度 ——
+    const MIN_VISIBILITY = 0.5; // 低于该值的点不参与绘制与角度计算
+
+    // —— 模型与运行时 ——
+    // 模型地址，按顺序尝试：
+    //   1) 本地 models/ 目录（把 pose_landmarker_lite.task 放进去即可离线运行，需用 http://localhost 打开）
+    //   2) Google 官方存储（需要能访问 storage.googleapis.com）
+    const MODEL_URLS = [
+      './models/pose_landmarker_lite.task',
+      'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
+    ];
+    // 模型初始化超时：手机首次要下载约 20MB（wasm + 模型），网络慢时 45s 不够
+    const MODEL_TIMEOUT_MS = 120000;
+
+    // 运行时（wasm）下载源，按顺序尝试；不写死版本号，跟随 npm 最新版，避免版本号过期
+    const CDN_SOURCES = [
+      {
+        // 可选：完全离线时把 vision_bundle.mjs 与 wasm/ 放进 vendor/ 目录（用 localhost 打开）
+        name: '本地 vendor',
+        lib: './vendor/vision_bundle.mjs',
+        wasm: './vendor/wasm',
+      },
+      {
+        name: 'jsDelivr',
+        lib: 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/vision_bundle.mjs',
+        wasm: 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/wasm',
+      },
+      {
+        name: 'unpkg',
+        lib: 'https://unpkg.com/@mediapipe/tasks-vision/vision_bundle.mjs',
+        wasm: 'https://unpkg.com/@mediapipe/tasks-vision/wasm',
+      },
+    ];
+
+    // 骨架连线（BlazePose 33 点索引）
+    const BONES = [
+      [0, 1], [1, 2], [2, 3], [3, 7],           // 面部左侧
+      [0, 4], [4, 5], [5, 6], [6, 8],           // 面部右侧
+      [9, 10],                                   // 嘴部
+      [11, 12],                                  // 双肩
+      [11, 13], [13, 15],                        // 左臂
+      [12, 14], [14, 16],                        // 右臂
+      [11, 23], [12, 24], [23, 24],              // 躯干
+      [23, 25], [25, 27], [27, 29], [29, 31],    // 左腿
+      [24, 26], [26, 28], [28, 30], [30, 32],    // 右腿
+      [27, 31], [28, 32],                        // 脚部闭合
+    ];
+
+    // =========================================================================
+    // 2. DOM 引用
+    // =========================================================================
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('overlay');
+    const ctx = canvas.getContext('2d');
+    const stage = document.getElementById('stage');
+
+    const mask = document.getElementById('mask');
+    const maskSpinner = document.getElementById('maskSpinner');
+    const maskTitle = document.getElementById('maskTitle');
+    const maskHint = document.getElementById('maskHint');
+
+    const statusDot = document.getElementById('statusDot');
+    const statusText = document.getElementById('statusText');
+
+    const btnStart = document.getElementById('btnStart');
+    const btnImport = document.getElementById('btnImport');
+    const videoFile = document.getElementById('videoFile');
+    const playbackRateSelect = document.getElementById('playbackRate');
+    const btnStop = document.getElementById('btnStop');
+    const btnReset = document.getElementById('btnReset');
+    const btnExport = document.getElementById('btnExport');
+    const btnTheme = document.getElementById('btnTheme');
+    const maskRetry = document.getElementById('maskRetry');
+    const chkPose = document.getElementById('chkPose');
+    const chkAngles = document.getElementById('chkAngles');
+    const angleCard = document.getElementById('angleCard');
+    const debugState = document.getElementById('debugState');
+
+    const infoPerson = document.getElementById('infoPerson');
+    const infoPoints = document.getElementById('infoPoints');
+    const infoFps = document.getElementById('infoFps');
+    const infoDelegate = document.getElementById('infoDelegate');
+
+    const kneeAngleEl = document.getElementById('kneeAngleEl');
+    const hipAngleEl = document.getElementById('hipAngleEl');
+
+    const countEl = document.getElementById('countEl');
+    const phaseEl = document.getElementById('phaseEl');
+    const tipsEl = document.getElementById('tipsEl');
+    const hudCount = document.getElementById('hudCount');
+    const hudKnee = document.getElementById('hudKnee');
+    const hudHip = document.getElementById('hudHip');
+    const hudPhase = document.getElementById('hudPhase');
+
+    // =========================================================================
+    // 3. 运行时状态
+    // =========================================================================
+    const app = {
+      landmarker: null,    // PoseLandmarker 实例
+      stream: null,        // 摄像头 MediaStream
+      fileUrl: null,       // 导入视频的 Object URL（停止时必须 revoke）
+      sourceName: '',      // 当前导入文件名，用于命名导出视频
+      finished: false,     // 导入视频是否已自然播放结束
+      running: false,      // 是否处于"视频输入 + 推理"运行中
+      rafId: 0,            // requestAnimationFrame 句柄
+      lastVideoTime: -1,   // 上一帧视频时间，用于跳过重复帧
+      lastInferAt: 0,      // 上一次推理的时间戳（帧率控制用）
+      videoClockMs: 0,     // 文件模式的视频内容时钟（不受播放倍速影响）
+      inferTimestamp: 0,   // 传给 MediaPipe 的单调递增时间戳
+    };
+
+    // =========================================================================
+    // 4. 基础工具
+    // =========================================================================
+    /** 给 Promise 套超时，避免个别静态资源卡住整个流程 */
+    function withTimeout(promise, ms, label) {
+      return Promise.race([
+        promise,
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error(`${label}超时（${Math.round(ms / 1000)}s）`)), ms)
+        ),
+      ]);
+    }
+
+    /** 更新右上角状态胶囊 */
+    function setStatus(text, tone = 'idle') {
+      statusText.textContent = text;
+      const color =
+        {
+          idle: 'bg-slate-500',
+          loading: 'bg-amber-400',
+          ready: 'bg-emerald-400',
+          running: 'bg-sky-400',
+          error: 'bg-rose-500',
+        }[tone] || 'bg-slate-500';
+      statusDot.className = `h-2 w-2 rounded-full ${color}`;
+    }
+
+    /** 显示画面遮罩：retry 为 true 时显示"重新加载"按钮 */
+    function showMask(title, { hint = '', spinning = false, retry = false } = {}) {
+      maskTitle.textContent = title;
+      maskHint.textContent = hint;
+      maskSpinner.classList.toggle('hidden', !spinning);
+      maskRetry.classList.toggle('hidden', !retry);
+      mask.classList.remove('hidden');
+    }
+
+    function hideMask() {
+      mask.classList.add('hidden');
+    }
+
+    // =========================================================================
+    // 5. 画布尺寸：跟随舞台尺寸与设备像素比
+    // =========================================================================
+    function resizeCanvas() {
+      const dpr = window.devicePixelRatio || 1;
+      const rect = stage.getBoundingClientRect();
+      canvas.width = Math.round(rect.width * dpr);
+      canvas.height = Math.round(rect.height * dpr);
+      // 之后统一使用 CSS 像素坐标绘制
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(resizeCanvas).observe(stage);
+    }
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    // =========================================================================
+    // 6. 坐标映射：归一化坐标 (0~1) → 画布 CSS 像素
+    //    视频用 object-cover 铺满舞台，需要按"覆盖"规则补偿裁切偏移；
+    //    画布本身也被 CSS 镜像，所以这里直接用原始 x，无需翻转。
+    // =========================================================================
+    function toScreen(nx, ny) {
+      const rect = stage.getBoundingClientRect();
+      const vw = video.videoWidth || 1;
+      const vh = video.videoHeight || 1;
+
+      // cover：取较大的缩放比，保证铺满
+      const scale = Math.max(rect.width / vw, rect.height / vh);
+      const drawW = vw * scale;
+      const drawH = vh * scale;
+      const offsetX = (rect.width - drawW) / 2;
+      const offsetY = (rect.height - drawH) / 2;
+
+      return {
+        x: offsetX + nx * drawW,
+        y: offsetY + ny * drawH,
+      };
+    }
+
+    // =========================================================================
+    // 7. 绘制：骨架连线 + 关键点
+    // =========================================================================
+    function clearCanvas() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+
+    /**
+     * 根据当前状态选骨架配色：
+     * 正常站立 = 绿色，下蹲/起身 = 黄色，检测到动作问题 = 红色
+     */
+    function posePalette(hasIssue) {
+      if (hasIssue) return { bone: 'rgba(244, 63, 94, 0.95)', dot: '#f43f5e', ring: 'rgba(190, 18, 60, 0.9)' };
+      if (squat.state !== 'standing') {
+        return { bone: 'rgba(251, 191, 36, 0.95)', dot: '#fbbf24', ring: 'rgba(180, 83, 9, 0.9)' };
+      }
+      return { bone: 'rgba(52, 211, 153, 0.95)', dot: '#34d399', ring: 'rgba(5, 150, 105, 0.9)' };
+    }
+
+    function drawPose(landmarks, palette = posePalette(false)) {
+      clearCanvas();
+
+      // 调试开关：关闭"显示关键点"时直接不画
+      if (!chkPose.checked) return;
+      if (!landmarks || landmarks.length === 0) return;
+
+      const rect = stage.getBoundingClientRect();
+
+      // 7.1 连线：两端点都足够可见才画
+      ctx.lineWidth = Math.max(2, rect.width / 280);
+      ctx.strokeStyle = palette.bone;
+      ctx.lineCap = 'round';
+
+      for (const [a, b] of BONES) {
+        const pa = landmarks[a];
+        const pb = landmarks[b];
+        if (!pa || !pb) continue;
+        if ((pa.visibility ?? 1) < MIN_VISIBILITY || (pb.visibility ?? 1) < MIN_VISIBILITY) continue;
+
+        const p1 = toScreen(pa.x, pa.y);
+        const p2 = toScreen(pb.x, pb.y);
+
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.stroke();
+      }
+
+      // 7.2 关键点圆点
+      const r = Math.max(2.5, rect.width / 190);
+      for (const p of landmarks) {
+        if ((p.visibility ?? 1) < MIN_VISIBILITY) continue;
+        const s = toScreen(p.x, p.y);
+
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
+        ctx.fillStyle = palette.dot;
+        ctx.fill();
+
+        ctx.lineWidth = Math.max(1, r / 2.5);
+        ctx.strokeStyle = palette.ring;
+        ctx.stroke();
+      }
+    }
+
+    // =========================================================================
+    // 7.1 识别过程录制：原视频 + 骨架 + HUD，本地生成可拖动的 MP4
+    // =========================================================================
+    const exportCanvas = document.createElement('canvas');
+    const exportCtx = exportCanvas.getContext('2d');
+    let recordingSession = null;
+    let exportUrl = '';
+    let exportFileName = '深蹲计数.mp4';
+
+    function clearExport() {
+      if (exportUrl) URL.revokeObjectURL(exportUrl);
+      exportUrl = '';
+      btnExport.disabled = true;
+      btnExport.textContent = '导出计数视频';
+    }
+
+    function cancelVideoRecording() {
+      const session = recordingSession;
+      recordingSession = null; // 让旧会话的 onstop 不再覆盖新会话的导出结果
+      if (session && session.recorder.state !== 'inactive') session.recorder.stop();
+    }
+
+    function drawExportFrame() {
+      const session = recordingSession;
+      if (!session || video.readyState < 2 || !video.videoWidth) return;
+
+      const w = exportCanvas.width;
+      const h = exportCanvas.height;
+      const scale = Math.max(w / video.videoWidth, h / video.videoHeight);
+      const drawW = video.videoWidth * scale;
+      const drawH = video.videoHeight * scale;
+
+      exportCtx.fillStyle = '#000';
+      exportCtx.fillRect(0, 0, w, h);
+      exportCtx.drawImage(video, (w - drawW) / 2, (h - drawH) / 2, drawW, drawH);
+      exportCtx.drawImage(canvas, 0, 0, w, h);
+
+      // 与页面 HUD 相同的次数、角度和状态，直接画进导出画面
+      const unit = Math.max(1, w / 640);
+      const pad = 12 * unit;
+      const boxW = Math.min(w - pad * 2, 250 * unit);
+      const boxH = 88 * unit;
+      const lost = squat.lostFrames >= TRACK_LOST_FRAMES;
+      const knee = smoothedAngles.knee == null ? '--°' : `${Math.round(smoothedAngles.knee)}°`;
+      const hip = smoothedAngles.hip == null ? '--°' : `${Math.round(smoothedAngles.hip)}°`;
+
+      exportCtx.fillStyle = 'rgba(0, 0, 0, 0.68)';
+      exportCtx.fillRect(pad, pad, boxW, boxH);
+      exportCtx.textBaseline = 'top';
+      exportCtx.fillStyle = '#7dd3fc';
+      exportCtx.font = `bold ${20 * unit}px sans-serif`;
+      exportCtx.fillText(`深蹲 ${squat.count} 次`, pad + 12 * unit, pad + 9 * unit);
+      exportCtx.fillStyle = '#fff';
+      exportCtx.font = `${13 * unit}px sans-serif`;
+      exportCtx.fillText(`膝角 ${knee}  |  髋角 ${hip}`, pad + 12 * unit, pad + 42 * unit);
+      exportCtx.fillStyle = lost ? '#fda4af' : squat.state === 'standing' ? '#6ee7b7' : '#fcd34d';
+      exportCtx.fillText(
+        lost ? '丢失跟踪' : SQUAT_STATE_TEXT[squat.state],
+        pad + 12 * unit,
+        pad + 65 * unit
+      );
+    }
+
+    function startVideoRecording(file) {
+      cancelVideoRecording();
+      clearExport();
+
+      if (!window.MediaRecorder || !exportCanvas.captureStream) {
+        btnExport.textContent = '浏览器不支持导出';
+        btnExport.title = '请使用支持 MP4 录制的新版 Chrome 或 Edge';
+        return;
+      }
+
+      // 限制导出分辨率，避免高 DPR 手机产生过大的文件
+      const exportScale = Math.min(1, 1280 / Math.max(1, canvas.width));
+      exportCanvas.width = Math.max(2, Math.round(canvas.width * exportScale));
+      exportCanvas.height = Math.max(2, Math.round(canvas.height * exportScale));
+
+      // 优先 H.264 MP4：录制结束后封装完整时长与索引，下载后可拖动进度。
+      // 只有浏览器不支持 MP4 录制时才退回 WebM。
+      const mimeType = [
+        'video/mp4;codecs=avc1.42E01E',
+        'video/mp4;codecs=avc1',
+        'video/mp4',
+        'video/webm;codecs=vp9',
+        'video/webm;codecs=vp8',
+        'video/webm',
+      ].find((type) => MediaRecorder.isTypeSupported(type));
+      if (!mimeType) {
+        btnExport.textContent = '浏览器不支持导出';
+        return;
+      }
+
+      const stream = exportCanvas.captureStream(TARGET_FPS);
+      let recorder;
+      try {
+        recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 5_000_000 });
+      } catch (error) {
+        console.warn('无法启动视频录制：', error);
+        stream.getTracks().forEach((track) => track.stop());
+        btnExport.textContent = '浏览器不支持导出';
+        return;
+      }
+
+      const session = { recorder, stream, chunks: [] };
+      recordingSession = session;
+      const baseName = (file?.name || '深蹲计数').replace(/\.[^.]+$/, '');
+      const extension = mimeType.startsWith('video/mp4') ? 'mp4' : 'webm';
+      exportFileName = `${baseName}-计数过程.${extension}`;
+
+      recorder.ondataavailable = (event) => {
+        if (event.data?.size) session.chunks.push(event.data);
+      };
+      recorder.onerror = (event) => console.warn('视频录制异常：', event.error || event);
+      recorder.onstop = () => {
+        stream.getTracks().forEach((track) => track.stop());
+        if (recordingSession !== session) return; // 已取消或已有新会话
+        recordingSession = null;
+
+        if (!session.chunks.length) {
+          btnExport.textContent = '没有可导出的画面';
+          return;
+        }
+        const blob = new Blob(session.chunks, { type: mimeType });
+        exportUrl = URL.createObjectURL(blob);
+        btnExport.disabled = false;
+        btnExport.textContent = '导出计数视频';
+        if (app.fileUrl && app.finished) setStatus('视频识别完成 · 可导出', 'ready');
+      };
+
+      btnExport.textContent = `正在记录识别过程（${extension.toUpperCase()}）…`;
+      drawExportFrame();
+      // MP4 不分段，停止时生成完整 moov/mvhd 元数据，保证本地播放器可拖动
+      if (extension === 'mp4') recorder.start();
+      else recorder.start(250);
+    }
+
+    function finishVideoRecording() {
+      drawExportFrame();
+      if (recordingSession && recordingSession.recorder.state !== 'inactive') {
+        recordingSession.recorder.stop();
+      }
+    }
+
+    function downloadRecordedVideo() {
+      if (!exportUrl) return;
+      const link = document.createElement('a');
+      link.href = exportUrl;
+      link.download = exportFileName;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    }
+
+    // =========================================================================
+    // 8. 信息面板更新
+    // =========================================================================
+    function updateInfo(landmarks) {
+      if (!landmarks || landmarks.length === 0) {
+        infoPerson.textContent = '未检测到';
+        infoPerson.className = 'font-medium text-rose-400';
+        infoPoints.textContent = '0 / 33';
+        return;
+      }
+
+      const visible = landmarks.filter((p) => (p.visibility ?? 1) >= MIN_VISIBILITY).length;
+      infoPerson.textContent = '已检测到';
+      infoPerson.className = 'font-medium text-emerald-400';
+      infoPoints.textContent = `${visible} / 33`;
+    }
+
+    // 每秒统计一次推理帧率
+    let fpsLastSecond = 0;
+    let fpsFrameCount = 0;
+
+    function tickFps(now) {
+      fpsFrameCount += 1;
+      if (now - fpsLastSecond >= 1000) {
+        infoFps.textContent = `${fpsFrameCount} fps`;
+        fpsFrameCount = 0;
+        fpsLastSecond = now;
+      }
+    }
+
+    // =========================================================================
+    // 9. 加载 MediaPipe 运行时 + 姿态模型
+    // =========================================================================
+    async function loadModel() {
+      const failures = [];
+
+      for (const source of CDN_SOURCES) {
+        try {
+          // 9.1 动态导入运行时（ESM）
+          const lib = await withTimeout(import(source.lib), 20000, `${source.name} 运行时`);
+
+          // 9.2 解析 wasm 目录
+          const fileset = await withTimeout(
+            lib.FilesetResolver.forVisionTasks(source.wasm),
+            20000,
+            `${source.name} WASM`
+          );
+
+          const commonOptions = {
+            runningMode: 'VIDEO',
+            numPoses: 1,
+            minPoseDetectionConfidence: 0.5,
+            minPosePresenceConfidence: 0.5,
+            minTrackingConfidence: 0.5,
+          };
+
+          // 9.3 依次尝试每个模型地址；每个地址先试 GPU，再回退 CPU
+          for (const modelUrl of MODEL_URLS) {
+            try {
+              const lm = await withTimeout(
+                lib.PoseLandmarker.createFromOptions(fileset, {
+                  ...commonOptions,
+                  baseOptions: { modelAssetPath: modelUrl, delegate: 'GPU' },
+                }),
+                MODEL_TIMEOUT_MS,
+                'GPU 模型'
+              );
+              infoDelegate.textContent = 'GPU';
+              return lm;
+            } catch (gpuError) {
+              console.warn(`GPU 初始化失败（${modelUrl}），回退 CPU：`, gpuError);
+            }
+
+            try {
+              const lm = await withTimeout(
+                lib.PoseLandmarker.createFromOptions(fileset, {
+                  ...commonOptions,
+                  baseOptions: { modelAssetPath: modelUrl, delegate: 'CPU' },
+                }),
+                MODEL_TIMEOUT_MS,
+                'CPU 模型'
+              );
+              infoDelegate.textContent = 'CPU';
+              return lm;
+            } catch (cpuError) {
+              console.warn(`CPU 初始化失败（${modelUrl}）：`, cpuError);
+              failures.push(`模型 ${modelUrl}：${cpuError?.message || cpuError}`);
+            }
+          }
+        } catch (error) {
+          console.warn(`${source.name} 加载失败：`, error);
+          failures.push(`${source.name}：${error?.message || error}`);
+        }
+      }
+
+      throw new Error(failures.join('；'));
+    }
+
+    async function initModel() {
+      setStatus('模型加载中', 'loading');
+      showMask('正在加载姿态模型…', {
+        hint:
+          location.protocol === 'file:'
+            ? '当前用 file:// 打开，浏览器不允许读取本地模型文件（vendor/ 与 models/）。请运行 node server.mjs，再用 http://localhost:8000 打开本页'
+            : '首次需下载约 20MB 的模型与运行时，手机请连 WiFi 并保持页面在前台，耐心等待 1～2 分钟；加载过一次后浏览器会缓存，之后打开很快',
+        spinning: true,
+      });
+
+      try {
+        app.landmarker = await loadModel();
+        setStatus('模型就绪', 'ready');
+        showMask('模型已就绪', { hint: '点击"开始摄像头"，或"导入视频"识别已有的深蹲视频' });
+        btnStart.disabled = false;
+        btnImport.disabled = false;
+      } catch (error) {
+        console.error(error);
+        const message = String(error?.message || error || '');
+        const isTimeout = message.includes('超时');
+
+        setStatus(isTimeout ? '加载超时' : '加载失败', 'error');
+        showMask(isTimeout ? '模型加载超时' : '模型加载失败', {
+          hint:
+            location.protocol === 'file:'
+              ? '用 file:// 打开时浏览器禁止加载本地模型文件。请运行 node server.mjs，改用 http://localhost:8000 访问；' +
+                (message ? `详情：${message}` : '')
+              : isTimeout
+                ? '网络太慢或无法访问 CDN。本地模型已放在 models/ 与 vendor/ 目录，请用 node server.mjs 打开 http://localhost:8000'
+                : '无法下载 MediaPipe 运行时或模型。请确认能访问 cdn.jsdelivr.net 与 storage.googleapis.com；' +
+                  '也可以把模型放到本地 models/pose_landmarker_lite.task 后用 http://localhost 打开' +
+                  (message ? `；详情：${message}` : ''),
+          retry: true,
+        });
+        btnStart.disabled = true;
+        btnImport.disabled = true;
+      }
+    }
+
+    // =========================================================================
+    // 10. 视频输入：摄像头 / 本地视频文件
+    // =========================================================================
+
+    /** 停止当前输入并释放资源，不改变页面提示；供切换输入源与停止按钮共用 */
+    function stopMedia() {
+      cancelVideoRecording();
+      clearExport();
+      app.running = false;
+      app.finished = false;
+
+      if (app.rafId) {
+        cancelAnimationFrame(app.rafId);
+        app.rafId = 0;
+      }
+
+      if (app.stream) {
+        app.stream.getTracks().forEach((track) => track.stop());
+        app.stream = null;
+      }
+
+      video.pause();
+      video.controls = false;
+      video.srcObject = null;
+      playbackRateSelect.disabled = true;
+
+      if (app.fileUrl) {
+        URL.revokeObjectURL(app.fileUrl);
+        app.fileUrl = null;
+      }
+      app.sourceName = '';
+      video.removeAttribute('src');
+      video.load(); // 清空旧画面，避免下一次推理读到上一输入源的帧
+    }
+
+    async function startCamera() {
+      if (!app.landmarker) return;
+
+      stopMedia(); // 如果正在识别导入的视频，先切换掉
+      video.classList.add('mirrored');
+      canvas.classList.add('mirrored');
+
+      btnStart.disabled = true;
+      setStatus('启动中', 'loading');
+      showMask('正在打开摄像头…', { hint: '如弹出授权框，请选择"允许"', spinning: true });
+
+      try {
+        // 10.1 请求前置摄像头；理想分辨率 1280×720，实际以设备能力为准
+        app.stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: {
+            facingMode: 'user',
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
+        });
+
+        video.srcObject = app.stream;
+        await video.play();
+
+        // 10.2 等首帧元数据就绪，避免 videoWidth 为 0 时坐标映射算错
+        if (!video.videoWidth) {
+          await new Promise((resolve) =>
+            video.addEventListener('loadedmetadata', resolve, { once: true })
+          );
+        }
+
+        resizeCanvas();
+        app.running = true;
+        app.lastVideoTime = -1;
+        resetSquat(); // 状态机复位（保留总次数），避免上次中断的动作造成误计数
+        hideMask();
+        setStatus('运行中', 'running');
+        btnStop.disabled = false;
+
+        loop();
+      } catch (error) {
+        handleCameraError(error);
+      }
+    }
+
+    function stopCamera() {
+      stopMedia();
+
+      clearCanvas();
+      updateInfo(null);
+      updateAngleReadout(null);
+      resetSquat();
+      renderTips(evaluateTips(null, null));
+      infoFps.textContent = '--';
+      fpsFrameCount = 0;
+      fpsLastSecond = 0;
+
+      btnStop.disabled = true;
+      btnStart.disabled = !app.landmarker;
+      setStatus(app.landmarker ? '已停止' : '未就绪', app.landmarker ? 'ready' : 'idle');
+      showMask('已停止识别', { hint: '点击"开始摄像头"或"导入视频"继续' });
+    }
+
+    /** 导入本地视频：复用摄像头的推理主循环，按播放进度逐帧计数 */
+    async function startVideoFile(file) {
+      if (!app.landmarker || !file) return;
+
+      if (file.type && !file.type.startsWith('video/')) {
+        setStatus('文件格式错误', 'error');
+        showMask('请选择视频文件', { hint: '推荐 H.264 编码的 MP4，或 WebM 格式' });
+        return;
+      }
+
+      stopMedia();
+      // 只有前置摄像头需要镜像；导入视频按原始方向显示，画布同步取消镜像
+      video.classList.remove('mirrored');
+      canvas.classList.remove('mirrored');
+      squat.count = 0;
+      countEl.textContent = '0';
+      resetSquat();
+      renderTips(evaluateTips(null, null));
+      btnStart.disabled = true;
+      btnStop.disabled = true;
+      setStatus('加载视频', 'loading');
+      showMask('正在加载视频…', { hint: file.name, spinning: true });
+
+      app.fileUrl = URL.createObjectURL(file);
+      app.sourceName = file.name;
+      app.finished = false;
+      video.controls = true; // 文件模式允许暂停、拖动进度
+      playbackRateSelect.disabled = false;
+      video.playbackRate = Number(playbackRateSelect.value) || 1;
+      video.src = app.fileUrl;
+
+      try {
+        await withTimeout(
+          new Promise((resolve, reject) => {
+            video.addEventListener('loadedmetadata', resolve, { once: true });
+            video.addEventListener(
+              'error',
+              () => reject(new Error('浏览器无法解码该视频，请转成 H.264 编码的 MP4 或 WebM')),
+              { once: true }
+            );
+          }),
+          15000,
+          '视频加载'
+        );
+        resizeCanvas();
+        startVideoRecording(file);
+        await withTimeout(video.play(), 10000, '视频播放');
+      } catch (error) {
+        console.error(error);
+        stopMedia();
+        setStatus('视频加载失败', 'error');
+        showMask('视频加载失败', { hint: error?.message || '请更换 MP4 / WebM 视频后重试' });
+        btnStart.disabled = !app.landmarker;
+        return;
+      }
+
+      app.running = true;
+      app.lastVideoTime = -1;
+      app.lastInferAt = 0;
+      app.videoClockMs = 0;
+      // inferTimestamp 由主循环按真实帧间隔持续递增，切换视频时不清零
+      hideMask();
+      setStatus(`视频识别中 · ${video.playbackRate}×`, 'running');
+      btnStop.disabled = false;
+      loop();
+    }
+
+    /** 视频自然播放结束：保留最后一帧与计数结果 */
+    function finishVideo() {
+      if (!app.fileUrl) return;
+      app.running = false;
+      if (app.rafId) {
+        cancelAnimationFrame(app.rafId);
+        app.rafId = 0;
+      }
+      app.finished = true;
+      setStatus(recordingSession ? '视频识别完成 · 正在生成导出视频' : '视频识别完成', 'ready');
+      finishVideoRecording();
+      // 不覆盖画面，保留最后一帧和视频控制条，方便拖动进度或重新播放
+      hideMask();
+      btnStop.disabled = true;
+      btnStart.disabled = !app.landmarker;
+    }
+
+    /** 把 getUserMedia 的错误翻译成人话 */
+    function handleCameraError(error) {
+      const name = error?.name || '';
+      let title = '摄像头启动失败';
+      let hint = error?.message || '未知错误';
+
+      if (name === 'NotAllowedError' || name === 'SecurityError') {
+        title = '摄像头权限被拒绝';
+        hint = '请点击地址栏的摄像头图标选择"允许"后重试；手机浏览器需要通过 HTTPS 或 localhost 访问才能调用摄像头';
+      } else if (name === 'NotFoundError' || name === 'OverconstrainedError') {
+        title = '未找到可用摄像头';
+        hint = '请确认设备有摄像头且未被其他程序独占，然后重新点击"开始摄像头"';
+      } else if (name === 'NotReadableError' || name === 'AbortError') {
+        title = '摄像头被占用';
+        hint = '请关闭其他正在使用摄像头的应用（如会议软件、录屏工具）后重试';
+      } else if (!window.isSecureContext) {
+        title = '当前环境不允许使用摄像头';
+        hint = '请用 http://localhost 或 HTTPS 打开页面（部分浏览器不支持 file:// 调用摄像头）';
+      }
+
+      console.error(error);
+      setStatus('摄像头失败', 'error');
+      showMask(title, { hint });
+      btnStop.disabled = true;
+      btnStart.disabled = !app.landmarker;
+    }
+
+    // =========================================================================
+    // 11. 主循环：读帧 → 推理 → 绘制
+    // =========================================================================
+    function loop() {
+      if (!app.running) return;
+
+      const now = performance.now();
+      const isFileMode = Boolean(app.fileUrl);
+      if (isFileMode) drawExportFrame(); // 每个显示帧都更新导出画面，不只更新推理帧
+      const playbackRate = isFileMode ? Math.max(0.25, video.playbackRate || 1) : 1;
+
+      // 11.1 帧率控制：摄像头固定上限；文件加速播放时按比例提高采样率，
+      // 使"每段视频内容"被采样的次数尽量不随倍速减少，最高 60fps
+      const inferFps = isFileMode ? Math.min(60, TARGET_FPS * playbackRate) : TARGET_FPS;
+      if (now - app.lastInferAt < 1000 / inferFps) {
+        app.rafId = requestAnimationFrame(loop);
+        return;
+      }
+
+      // 11.2 只有视频帧更新时才推理，避免重复计算同一帧
+      if (video.readyState >= 2 && video.currentTime !== app.lastVideoTime) {
+        const mediaMs = video.currentTime * 1000;
+        let actionNow = now; // 摄像头使用现实时间
+
+        if (isFileMode) {
+          // 文件模式使用视频内容时间：2× 播放不会让原本 1 秒的动作被误判为 0.5 秒
+          if (app.lastVideoTime >= 0) {
+            const deltaMs = mediaMs - app.lastVideoTime * 1000;
+            if (deltaMs > 0) app.videoClockMs += deltaMs;
+          }
+          actionNow = app.videoClockMs;
+
+          // detectForVideo 要求时间戳单调递增，而且帧间隔必须符合视频内容时间。
+          // 重播后不能直接复用从 0 开始的 mediaMs，否则每帧只增加 1ms，
+          // 会让 MediaPipe 的视频时序跟踪失真，表现为“重置后识别不准”。
+          let timestampStep = 1000 / TARGET_FPS;
+          if (app.lastVideoTime >= 0) {
+            const mediaDeltaMs = mediaMs - app.lastVideoTime * 1000;
+            if (mediaDeltaMs > 0 && mediaDeltaMs < 1000) timestampStep = mediaDeltaMs;
+          }
+          app.inferTimestamp += Math.max(1, timestampStep);
+        } else {
+          app.inferTimestamp = now;
+        }
+
+        app.lastVideoTime = video.currentTime;
+        app.lastInferAt = now;
+
+        try {
+          const result = app.landmarker.detectForVideo(video, app.inferTimestamp);
+          const landmarks = result?.landmarks?.[0] ?? null;
+          updateInfo(landmarks);
+
+          // 角度：计算 + 平滑；返回的平滑值同时喂给状态机，保证"显示的角度"和"判断用角度"一致
+          const metrics = landmarks
+            ? computeAngles(landmarks)
+            : { knee: null, hip: null, confidence: 0, side: null };
+          const angles = updateAngleReadout(metrics);
+          updateSquat(angles.knee, actionNow, metrics.confidence);
+
+          // 低置信度时不评估动作，避免用旧角度产生误提示
+          const tracked = metrics.confidence >= TRACK_CONFIDENCE && metrics.knee != null;
+          const tips = tracked ? evaluateTips(landmarks, angles.knee) : evaluateTips(null, null);
+          renderTips(tips);
+
+          // 骨架配色跟随状态：站立绿 / 下蹲黄 / 有动作问题红
+          drawPose(landmarks, posePalette(tips.length > 0));
+        } catch (error) {
+          console.warn('推理异常：', error);
+        }
+
+        tickFps(now);
+      }
+
+      app.rafId = requestAnimationFrame(loop);
+    }
+
+    // =========================================================================
+    // 12. 事件绑定
+    // =========================================================================
+    btnStart.addEventListener('click', startCamera);
+    btnStop.addEventListener('click', stopCamera);
+    btnExport.addEventListener('click', downloadRecordedVideo);
+
+    // 导入视频：隐藏文件框只负责选文件，识别仍走同一个 loop()
+    btnImport.addEventListener('click', () => videoFile.click());
+    videoFile.addEventListener('change', () => {
+      const file = videoFile.files?.[0];
+      if (file) startVideoFile(file);
+      videoFile.value = ''; // 允许再次选择同一个文件
+    });
+
+    video.addEventListener('ended', finishVideo);
+
+    // 自定义倍速选择：实际播放、推理采样和导出录制共用 playbackRate
+    playbackRateSelect.addEventListener('change', () => {
+      if (!app.fileUrl) return;
+      video.playbackRate = Number(playbackRateSelect.value) || 1;
+    });
+
+    // 倍速变化时同步状态；超过 4× 自动降回，避免采样不足导致漏计
+    video.addEventListener('ratechange', () => {
+      if (!app.fileUrl) return;
+      if (video.playbackRate > MAX_VIDEO_RATE) {
+        video.playbackRate = MAX_VIDEO_RATE;
+        return;
+      }
+      const option = [...playbackRateSelect.options].find(
+        (item) => Number(item.value) === video.playbackRate
+      );
+      if (option) playbackRateSelect.value = option.value;
+      if (app.running) setStatus(`视频识别中 · ${video.playbackRate}×`, 'running');
+    });
+
+    // 播放结束后重新播放：从头播放则重新计数，从中间播放只复位状态机
+    video.addEventListener('play', () => {
+      if (!app.fileUrl || !app.finished || !app.landmarker) return;
+      app.finished = false;
+      resetSquat();
+      if (video.currentTime < 0.1) {
+        squat.count = 0;
+        renderSquat();
+      }
+      app.running = true;
+      app.lastVideoTime = -1;
+      app.lastInferAt = 0;
+      app.videoClockMs = 0;
+      // 保留 inferTimestamp，由主循环继续按真实帧间隔递增
+      startVideoRecording({ name: app.sourceName });
+      setStatus(`视频识别中 · ${video.playbackRate}×`, 'running');
+      btnStop.disabled = false;
+      btnStart.disabled = true;
+      loop();
+    });
+
+    // 拖动进度后丢弃跨镜头的旧状态，避免把两段动作拼成一次深蹲
+    video.addEventListener('seeked', () => {
+      if (!app.fileUrl) return;
+      app.lastVideoTime = -1;
+      resetSquat();
+    });
+
+    video.addEventListener('error', () => {
+      if (!app.fileUrl) return;
+      stopMedia();
+      clearCanvas();
+      setStatus('视频加载失败', 'error');
+      showMask('视频加载失败', { hint: '请使用浏览器支持的 MP4（H.264）或 WebM 视频' });
+      btnStop.disabled = true;
+      btnStart.disabled = !app.landmarker;
+    });
+
+    // 重置计数：摄像头只清零；导入视频则回到开头并重新播放、重新识别
+    btnReset.addEventListener('click', async () => {
+      squat.count = 0;
+      updateAngleReadout(null);
+      resetSquat();
+      renderTips(evaluateTips(null, null));
+
+      if (!app.fileUrl) return;
+
+      if (app.rafId) {
+        cancelAnimationFrame(app.rafId);
+        app.rafId = 0;
+      }
+      app.running = false;
+      app.finished = false; // 阻止 play 事件的自动恢复逻辑重复启动 loop
+      cancelVideoRecording();
+      clearExport();
+      video.currentTime = 0;
+      app.videoClockMs = 0;
+      app.lastVideoTime = -1;
+      app.lastInferAt = 0;
+      // inferTimestamp 刻意不归零，避免 MediaPipe 因时间戳回退而拒绝推理
+
+      try {
+        await video.play();
+        startVideoRecording({ name: app.sourceName });
+        app.running = true;
+        hideMask();
+        setStatus(`视频识别中 · ${video.playbackRate}×`, 'running');
+        btnStop.disabled = false;
+        btnStart.disabled = true;
+        loop();
+      } catch (error) {
+        console.error(error);
+        setStatus('视频播放失败', 'error');
+        showMask('无法重新播放视频', { hint: '请重新导入该视频后重试' });
+      }
+    });
+
+    // 模型加载失败时点"重新加载"
+    maskRetry.addEventListener('click', () => location.reload());
+
+    // —— 调试开关：显示 / 隐藏关键点、角度 ——
+    chkPose.addEventListener('change', () => {
+      if (!chkPose.checked) clearCanvas(); // 立即擦掉画面上的骨架
+    });
+
+    chkAngles.addEventListener('change', () => {
+      angleCard.classList.toggle('hidden', !chkAngles.checked);
+    });
+
+    // —— 深浅色切换（记住上次选择）——
+    const THEME_KEY = 'squat-theme';
+
+    function applyTheme(theme) {
+      document.documentElement.dataset.theme = theme;
+      btnTheme.textContent = theme === 'light' ? '☀' : '☾';
+      btnTheme.setAttribute('aria-label', theme === 'light' ? '切换到深色' : '切换到浅色');
+      try {
+        localStorage.setItem(THEME_KEY, theme);
+      } catch (error) {
+        // 隐私模式下 localStorage 可能不可用，忽略即可
+      }
+    }
+
+    btnTheme.addEventListener('click', () => {
+      applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light');
+    });
+
+    // 初始化主题：默认深色，有记录则沿用
+    let initialTheme = 'dark';
+    try {
+      initialTheme = localStorage.getItem(THEME_KEY) || 'dark';
+    } catch (error) {
+      initialTheme = 'dark';
+    }
+    applyTheme(initialTheme);
+
+    // 页面切到后台时暂停推理，省电
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        if (app.rafId) {
+          cancelAnimationFrame(app.rafId);
+          app.rafId = 0;
+        }
+      } else if (app.running && !app.rafId) {
+        app.lastVideoTime = -1;
+        loop();
+      }
+    });
+
+    // 页面卸载时释放摄像头
+    window.addEventListener('pagehide', stopCamera);
+
+    // =========================================================================
+    // 13. 关节角度：三点夹角计算 + 平滑显示
+    // =========================================================================
+
+    // COCO 语义的核心关节：肩、髋、膝、踝。
+    // 当前模型是 MediaPipe BlazePose 33 点，下列索引对应与 COCO 同语义的关节；
+    // 计数只使用侧面运动学角度，不使用双腿间距、膝盖内扣等正面特征。
+    const BODY_SIDES = [
+      { name: 'left', shoulder: 11, hip: 23, knee: 25, ankle: 27 },
+      { name: 'right', shoulder: 12, hip: 24, knee: 26, ankle: 28 },
+    ];
+
+    // 平滑后的角度值（null 表示暂无有效数据）
+    const smoothedAngles = { knee: null, hip: null };
+
+    /**
+     * 通用函数：计算三点夹角（b 为顶点），返回 0~180 度
+     *
+     * 用向量点乘 + acos 实现，对平移、缩放、镜像都不敏感
+     * （镜像只是整体翻转，夹角大小不变，所以画布镜像不影响结果）
+     *
+     * @param {{x:number, y:number}} a 端点
+     * @param {{x:number, y:number}} b 顶点（夹角所在的关节）
+     * @param {{x:number, y:number}} c 端点
+     * @returns {number} 角度（度）；两点重合等原因无法计算时返回 NaN
+     */
+    function angleAt(a, b, c) {
+      // 以顶点 b 为原点，得到两条向量
+      const v1x = a.x - b.x;
+      const v1y = a.y - b.y;
+      const v2x = c.x - b.x;
+      const v2y = c.y - b.y;
+
+      const m1 = Math.hypot(v1x, v1y);
+      const m2 = Math.hypot(v2x, v2y);
+      if (!m1 || !m2) return NaN;
+
+      // 夹紧到 [-1, 1]，避免浮点误差让 acos 返回 NaN
+      const cos = (v1x * v2x + v1y * v2y) / (m1 * m2);
+      return (Math.acos(Math.min(1, Math.max(-1, cos))) * 180) / Math.PI;
+    }
+
+    /** 读取一个三点关节：返回角度与三点平均置信度；任一点可见度过低则角度为 null */
+    function jointAngle(landmarks, ia, ib, ic) {
+      const pa = landmarks[ia];
+      const pb = landmarks[ib];
+      const pc = landmarks[ic];
+      if (!pa || !pb || !pc) return { angle: null, confidence: 0 };
+
+      const va = pa.visibility ?? 1;
+      const vb = pb.visibility ?? 1;
+      const vc = pc.visibility ?? 1;
+      const confidence = (va + vb + vc) / 3;
+      if (Math.min(va, vb, vc) < MIN_VISIBILITY) return { angle: null, confidence };
+
+      // 归一化坐标先转画布像素，避免宽高比拉伸导致角度失真
+      const angle = angleAt(toScreen(pa.x, pa.y), toScreen(pb.x, pb.y), toScreen(pc.x, pc.y));
+      return { angle: Number.isFinite(angle) ? angle : null, confidence };
+    }
+
+    /**
+     * 计算膝屈（髋-膝-踝）与髋屈（肩-髋-膝）。
+     * 左右两侧分别计算并选择置信度最高的一侧，不再把两侧角度平均：
+     * 侧面视角下即使另一侧被遮挡，也可用可见侧独立完成计数。
+     */
+    function computeAngles(landmarks) {
+      const empty = { knee: null, hip: null, confidence: 0, side: null };
+      if (!landmarks || landmarks.length < 33) return empty;
+
+      const kneeSides = [];
+      const hipSides = [];
+
+      for (const side of BODY_SIDES) {
+        const knee = jointAngle(landmarks, side.hip, side.knee, side.ankle);
+        if (knee.angle != null) kneeSides.push({ ...knee, side: side.name });
+
+        const hip = jointAngle(landmarks, side.shoulder, side.hip, side.knee);
+        if (hip.angle != null) hipSides.push({ ...hip, side: side.name });
+      }
+
+      // 相等时保留前一侧，避免正面视角下左右侧来回切换
+      const best = (list) => list.reduce((a, b) => (!a || b.confidence > a.confidence ? b : a), null);
+      const kneeBest = best(kneeSides);
+      const hipBest = best(hipSides);
+
+      return {
+        knee: kneeBest?.angle ?? null,
+        hip: hipBest?.angle ?? null,
+        confidence: kneeBest?.confidence ?? 0, // 计数主要依赖膝角，因此跟踪置信度以膝部链路为准
+        side: kneeBest?.side ?? hipBest?.side ?? null,
+      };
+    }
+
+    // 每个关节最近若干帧的原始角度，用于中值滤波
+    const angleHistory = { knee: [], hip: [] };
+
+    /**
+     * 两级滤波：
+     * 1) 中值滤波：取最近 SMOOTH_WINDOW 帧的中位数，直接干掉单帧跳变（关键点抖动）
+     * 2) 指数平滑：在上一帧结果与新中位数之间插值，让数字变化更顺滑
+     */
+    function smoothAngle(key, next) {
+      const prev = smoothedAngles[key];
+      if (next == null) return prev; // 本帧算不出角度时沿用上一次，避免数字跳成 "--"
+
+      const history = angleHistory[key];
+      history.push(next);
+      if (history.length > SMOOTH_WINDOW) history.shift();
+
+      const sorted = [...history].sort((a, b) => a - b);
+      const median = sorted[Math.floor(sorted.length / 2)];
+
+      // 文件加速播放时减少 EMA 滞后：倍速越高，越信任当前帧；
+      // 否则角度还没平滑到 90°，画面可能已经开始起身，导致漏计
+      const playbackRate = app.fileUrl ? Math.max(1, video.playbackRate || 1) : 1;
+      const alpha = Math.min(0.85, SMOOTH_ALPHA * playbackRate);
+      const value = prev == null ? median : prev + alpha * (median - prev);
+      smoothedAngles[key] = value;
+      return value;
+    }
+
+    /**
+     * 计算并刷新页面上的角度显示
+     * @param {{knee:number|null, hip:number|null}|null} raw 本帧的原始角度；
+     *        传 null 表示画面里没有人体：清空平滑状态并显示 "--°"
+     * @returns {{knee:number|null, hip:number|null}} 平滑后的角度，供状态机使用
+     */
+    function updateAngleReadout(raw) {
+      if (!raw) {
+        smoothedAngles.knee = null;
+        smoothedAngles.hip = null;
+        angleHistory.knee.length = 0;
+        angleHistory.hip.length = 0;
+        kneeAngleEl.textContent = '--°';
+        hipAngleEl.textContent = '--°';
+        hudKnee.textContent = '--°';
+        hudHip.textContent = '--°';
+        return { knee: null, hip: null };
+      }
+
+      smoothAngle('knee', raw.knee);
+      smoothAngle('hip', raw.hip);
+
+      kneeAngleEl.textContent =
+        smoothedAngles.knee == null ? '--°' : `${Math.round(smoothedAngles.knee)}°`;
+      hipAngleEl.textContent =
+        smoothedAngles.hip == null ? '--°' : `${Math.round(smoothedAngles.hip)}°`;
+      hudKnee.textContent = kneeAngleEl.textContent;
+      hudHip.textContent = hipAngleEl.textContent;
+
+      return { knee: smoothedAngles.knee, hip: smoothedAngles.hip };
+    }
+
+    // =========================================================================
+    // 14. 深蹲状态机 + 计数
+    //     standing → descending → squatting → ascending → standing
+    //     首次进入下蹲过渡立即计数；countedInCycle 防止同一次动作重复计数
+    // =========================================================================
+
+    const SQUAT_STATE_TEXT = {
+      standing: '站立',
+      descending: '下蹲过渡',
+      squatting: '深蹲位',
+      ascending: '起立过渡',
+    };
+    const SQUAT_STATE_STYLE = {
+      standing: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300',
+      descending: 'border-amber-500/40 bg-amber-500/10 text-amber-300',
+      squatting: 'border-orange-500/40 bg-orange-500/10 text-orange-300',
+      ascending: 'border-sky-500/40 bg-sky-500/10 text-sky-300',
+      lost: 'border-rose-500/40 bg-rose-500/10 text-rose-300',
+    };
+
+    const squat = {
+      state: 'standing',
+      count: 0,
+      cycleStartAt: 0, // 进入下蹲过渡的时间
+      countedInCycle: false, // 本轮是否已在下蹲过渡计过数
+      lostFrames: 0,
+      lastValidAt: 0,
+    };
+
+    // 调试变量：最近 N 个有效膝角及时间戳
+    const motionWindow = [];
+    let motionTrend = 'warming'; // warming | down | up | stable
+
+    /** 高倍速下可用帧更少，窗口确认从 4 帧降为 3 帧，但不低于 3 帧 */
+    function requiredTrendFrames() {
+      const rate = app.fileUrl ? Math.max(1, video.playbackRate || 1) : 1;
+      return rate > 1 ? Math.max(3, Math.round(TREND_FRAMES / Math.sqrt(rate))) : TREND_FRAMES;
+    }
+
+    /**
+     * 分析最近 N 帧趋势：首尾净变化足够大，且大多数相邻帧方向一致才认可。
+     * 单帧反向抖动不会切换状态。
+     */
+    function analyzeMotionTrend() {
+      const n = requiredTrendFrames();
+      if (motionWindow.length < n) return 'warming';
+
+      const frames = motionWindow.slice(-n);
+      const deltas = frames.slice(1).map((f, i) => f.knee - frames[i].knee);
+      const net = frames[frames.length - 1].knee - frames[0].knee;
+      const downVotes = deltas.filter((d) => d < -TREND_NOISE).length;
+      const upVotes = deltas.filter((d) => d > TREND_NOISE).length;
+      const neededVotes = deltas.length - 1; // 允许一个噪声间隔
+
+      if (net <= -TREND_MIN_DELTA && downVotes >= neededVotes) return 'down';
+      if (net >= TREND_MIN_DELTA && upVotes >= neededVotes) return 'up';
+      return 'stable';
+    }
+
+    /**
+     * 每帧推进状态机。
+     * 低置信度时只标记丢失并冻结状态，不用上一帧角度强行切换；
+     * 长时间丢失后回到站立，未完成的周期直接作废。
+     */
+    function updateSquat(knee, now, confidence = 1) {
+      const valid = knee != null && Number.isFinite(knee) && confidence >= TRACK_CONFIDENCE;
+
+      if (!valid) {
+        squat.lostFrames += 1;
+        motionWindow.length = 0;
+        motionTrend = 'warming';
+
+        if (squat.lastValidAt && now - squat.lastValidAt > TRACK_RESET_MS) {
+          squat.state = 'standing';
+          squat.cycleStartAt = 0;
+        }
+        renderSquat();
+        return;
+      }
+
+      squat.lostFrames = 0;
+      squat.lastValidAt = now;
+      motionWindow.push({ knee, time: now });
+      if (motionWindow.length > TREND_WINDOW) motionWindow.shift();
+      motionTrend = analyzeMotionTrend();
+
+      // 有效站立帧解除本轮计数锁；丢失跟踪期间不会误解除
+      if (squat.state === 'standing' && knee >= STAND_ANGLE) {
+        squat.countedInCycle = false;
+      }
+
+      if (motionTrend === 'warming') {
+        renderSquat();
+        return;
+      }
+
+      // 每帧最多连续推进两态：高速动作可在同一帧完成
+      // standing→descending→squatting，或 squatting→ascending→standing
+      for (let step = 0; step < 2; step++) {
+        const before = squat.state;
+
+        if (squat.state === 'standing') {
+          // 极端深位是强证据，即使窗口尚未形成完整下降趋势也允许进入周期
+          if (
+            knee <= DESCEND_START_ANGLE &&
+            (motionTrend === 'down' || knee <= SQUAT_ANGLE)
+          ) {
+            squat.state = 'descending';
+            squat.cycleStartAt = now;
+            // 页面一旦显示“下蹲过渡”，同一帧立即计数；本轮后续状态不再重复计数
+            if (!squat.countedInCycle) {
+              squat.count += 1;
+              squat.countedInCycle = true;
+            }
+          }
+        } else if (squat.state === 'descending') {
+          if (knee <= SQUAT_ANGLE) {
+            squat.state = 'squatting';
+          } else if (knee >= STAND_ANGLE && motionTrend === 'up') {
+            squat.state = 'standing'; // 浅蹲也已在进入下蹲过渡时计数
+            squat.cycleStartAt = 0;
+          }
+        } else if (squat.state === 'squatting') {
+          if (knee >= RISING_ANGLE && (motionTrend === 'up' || knee >= DESCEND_START_ANGLE)) {
+            squat.state = 'ascending';
+          }
+        } else if (squat.state === 'ascending') {
+          if (knee <= SQUAT_ANGLE && motionTrend === 'down') {
+            squat.state = 'squatting'; // 又蹲回去，仍属于同一周期
+          } else if (knee >= STAND_ANGLE && motionTrend !== 'down') {
+            squat.state = 'standing';
+            squat.countedInCycle = false; // 站起后允许下一次下蹲过渡计数
+            squat.cycleStartAt = 0;
+          }
+        }
+
+        if (squat.state === before) break;
+      }
+
+      renderSquat();
+    }
+
+    /** 刷新次数与状态徽标；连续低置信度时明确显示“丢失跟踪” */
+    function renderSquat() {
+      const lost = squat.lostFrames >= TRACK_LOST_FRAMES;
+      countEl.textContent = String(squat.count);
+      hudCount.textContent = String(squat.count);
+      phaseEl.textContent = lost ? '丢失跟踪' : SQUAT_STATE_TEXT[squat.state];
+      hudPhase.textContent = phaseEl.textContent;
+      hudPhase.className =
+        `mt-1 text-[11px] sm:text-xs ${lost ? 'text-rose-300' : squat.state === 'standing' ? 'text-emerald-300' : 'text-amber-300'}`;
+      phaseEl.className =
+        'whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold ' +
+        SQUAT_STATE_STYLE[lost ? 'lost' : squat.state];
+      renderDebug(lost);
+    }
+
+    /** 调试面板：当前状态、关节角度、趋势与滑动窗口队列 */
+    function renderDebug(lost = false) {
+      const trendText = { warming: '等待窗口', down: '下降', up: '上升', stable: '平稳' }[motionTrend];
+      const knee = smoothedAngles.knee == null ? '--' : `${smoothedAngles.knee.toFixed(1)}°`;
+      const hip = smoothedAngles.hip == null ? '--' : `${smoothedAngles.hip.toFixed(1)}°`;
+      const queue = motionWindow.map((f) => f.knee.toFixed(1)).join(', ');
+      debugState.textContent =
+        `状态: ${squat.state} (${lost ? '丢失跟踪' : SQUAT_STATE_TEXT[squat.state]})\n` +
+        `跟踪: ${lost ? '丢失跟踪' : squat.lastValidAt ? '正常' : '等待有效姿态'}\n` +
+        `膝角: ${knee}  髋角: ${hip}\n` +
+        `趋势: ${trendText}\n` +
+        `滑动窗口: [${queue}]`;
+    }
+
+    /** 复位状态机与滑动窗口（默认保留总次数） */
+    function resetSquat() {
+      squat.state = 'standing';
+      squat.cycleStartAt = 0;
+      squat.countedInCycle = false;
+      squat.lostFrames = 0;
+      squat.lastValidAt = 0;
+      motionWindow.length = 0;
+      motionTrend = 'warming';
+      renderSquat();
+    }
+
+    // =========================================================================
+    // 15. 动作评估提示（健身参考级别，不做医疗级判断）
+    //     1) 蹲深不够：下探的最低膝角仍 > DEEP_ANGLE
+    //     2) 膝盖前冲：膝盖水平位置越过脚尖一定比例
+    //     3) 背部过弯：肩髋连线偏离竖直方向过多
+    // =========================================================================
+
+    // 提示文案与配色（一种问题一种颜色）
+    const TIPS = {
+      deep: {
+        text: '蹲深不够，再往下蹲一点',
+        style: 'border-amber-500/40 bg-amber-500/10 text-amber-300',
+      },
+      knee: {
+        text: '注意膝盖不要超过脚尖',
+        style: 'border-rose-500/40 bg-rose-500/10 text-rose-300',
+      },
+      back: {
+        text: '背部过弯，注意挺直上身',
+        style: 'border-orange-500/40 bg-orange-500/10 text-orange-300',
+      },
+    };
+
+    // 本轮最低膝角：从站直开始记录，站直后重置
+    let lowestKnee = 180;
+
+    // 每条提示的连续命中帧数（用于防闪烁）
+    const tipHits = { deep: 0, knee: 0, back: 0 };
+
+    // 上一次渲染的提示组合，避免每帧重建 DOM
+    let lastTipsKey = '';
+
+    /**
+     * 膝盖前冲检测：比较膝盖与脚尖的水平位置
+     * 返回 (膝盖越过脚尖的距离) / 脚长；>0 表示膝盖已超过脚尖
+     */
+    function kneeForwardRatio(landmarks) {
+      let maxRatio = 0;
+
+      // [髋, 膝, 踝, 脚尖] 左右两侧
+      const sides = [
+        [23, 25, 27, 31],
+        [24, 26, 28, 32],
+      ];
+
+      for (const [hi, ki, ai, ti] of sides) {
+        const lHip = landmarks[hi];
+        const lKnee = landmarks[ki];
+        const lAnkle = landmarks[ai];
+        const lToe = landmarks[ti];
+        if (!lHip || !lKnee || !lAnkle || !lToe) continue;
+
+        const minVis = Math.min(
+          lHip.visibility ?? 1,
+          lKnee.visibility ?? 1,
+          lAnkle.visibility ?? 1,
+          lToe.visibility ?? 1
+        );
+        if (minVis < MIN_VISIBILITY) continue;
+
+        // 统一到画布像素坐标
+        const K = toScreen(lKnee.x, lKnee.y);
+        const A = toScreen(lAnkle.x, lAnkle.y);
+        const T = toScreen(lToe.x, lToe.y);
+
+        // 脚尖方向（画面镜像后左右脚朝向不同，用脚尖-脚踝的符号判断）
+        const dir = Math.sign(T.x - A.x) || 1;
+
+        const footLen = Math.hypot(T.x - A.x, T.y - A.y) || 1; // 脚长，用于归一化
+        const overToe = (K.x - T.x) * dir; // >0：膝盖在脚尖前方
+
+        maxRatio = Math.max(maxRatio, overToe / footLen);
+      }
+
+      return maxRatio;
+    }
+
+    /**
+     * 躯干前倾角度：肩中点 → 髋中点的连线，与竖直方向的夹角（度）
+     * 返回 null 表示关键点不足，无法判断
+     */
+    function torsoLeanAngle(landmarks) {
+      const sL = landmarks[11];
+      const sR = landmarks[12];
+      const hL = landmarks[23];
+      const hR = landmarks[24];
+      if (!sL || !sR || !hL || !hR) return null;
+
+      const minVis = Math.min(
+        sL.visibility ?? 1,
+        sR.visibility ?? 1,
+        hL.visibility ?? 1,
+        hR.visibility ?? 1
+      );
+      if (minVis < MIN_VISIBILITY) return null;
+
+      const S = toScreen((sL.x + sR.x) / 2, (sL.y + sR.y) / 2); // 肩中点
+      const H = toScreen((hL.x + hR.x) / 2, (hL.y + hR.y) / 2); // 髋中点
+
+      const dx = S.x - H.x; // 水平偏移
+      const dy = H.y - S.y; // 竖直高度（肩在髋上方为正）
+      if (dy <= 0) return null;
+
+      return (Math.atan2(Math.abs(dx), dy) * 180) / Math.PI;
+    }
+
+    /** 条件持续成立才 +1，否则清零（防抖） */
+    function bumpTip(key, condition) {
+      tipHits[key] = condition ? tipHits[key] + 1 : 0;
+    }
+
+    /**
+     * 每帧评估，返回当前应显示的提示 key 数组
+     * @param {Array|null} landmarks 33 个归一化关键点
+     * @param {number|null} knee 平滑后的膝角
+     */
+    function evaluateTips(landmarks, knee) {
+      // 没有人或没有有效角度：清空状态
+      if (!landmarks || knee == null) {
+        lowestKnee = 180;
+        tipHits.deep = 0;
+        tipHits.knee = 0;
+        tipHits.back = 0;
+        return [];
+      }
+
+      // 记录本轮最低膝角：一旦站直就重新开始记录
+      if (knee >= STAND_ANGLE) lowestKnee = knee;
+      else lowestKnee = Math.min(lowestKnee, knee);
+
+      // 是否正在起身（角度已从最低点回升）
+      const ascending = knee > lowestKnee + 5;
+
+      // 1) 蹲深不够：已经明显下蹲过（<130°）但最低点没到 100°，且开始起身
+      const deepBad = ascending && lowestKnee > DEEP_ANGLE && lowestKnee < DESCENT_ANGLE;
+
+      // 2) 膝盖前冲：下蹲过程中膝盖越过脚尖一定比例
+      const kneeBad = knee < STAND_ANGLE && kneeForwardRatio(landmarks) > KNEE_FORWARD_RATIO;
+
+      // 3) 背部过弯：肩髋连线偏离竖直方向过多
+      const lean = torsoLeanAngle(landmarks);
+      const backBad = lean != null && lean > TORSO_LEAN_ANGLE;
+
+      // 连续多帧确认，避免数字抖动导致提示闪烁
+      bumpTip('deep', deepBad);
+      bumpTip('knee', kneeBad);
+      bumpTip('back', backBad);
+
+      const active = [];
+      if (tipHits.deep >= CONFIRM_FRAMES) active.push('deep');
+      if (tipHits.knee >= CONFIRM_FRAMES) active.push('knee');
+      if (tipHits.back >= CONFIRM_FRAMES) active.push('back');
+      return active;
+    }
+
+    /** 渲染提示列表（内容不变则跳过 DOM 操作） */
+    function renderTips(activeKeys) {
+      const key = activeKeys.join('|');
+      if (key === lastTipsKey) return;
+      lastTipsKey = key;
+
+      if (activeKeys.length === 0) {
+        tipsEl.innerHTML =
+          '<p class="rounded-lg border border-slate-700/60 bg-slate-800/40 px-3 py-2 text-xs text-slate-400">暂无提示</p>';
+        return;
+      }
+
+      tipsEl.innerHTML = activeKeys
+        .map(
+          (k) =>
+            `<p class="rounded-lg border px-3 py-2 text-xs font-medium ${TIPS[k].style}">${TIPS[k].text}</p>`
+        )
+        .join('');
+    }
+
+    // =========================================================================
+    // 16. 启动：先加载模型，成功后才能点"开始摄像头"
+    // =========================================================================
+    btnStart.disabled = true;
+    btnImport.disabled = true;
+    initModel();
+  </script>
+</body>
+</html>
